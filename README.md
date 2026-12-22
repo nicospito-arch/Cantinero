@@ -167,3 +167,32 @@ complessi o bottiglie scure su sfondo scuro può lasciare aloni o mangiare bordi
 per questo ci sono tolleranza e salvataggio originale. Verificare i diritti
 d'uso delle immagini trovate: per uso personale in cantina è in genere tollerato,
 non ripubblicarle.
+
+## Collaboratori e cantine condivise
+
+In **Altro → Collaboratori** il proprietario invita per email, anche chi non ha
+ancora un account, scegliendo **viewer** (sola lettura) o **editor** (aggiunge e
+modifica bottiglie, degustazioni e foto; non elimina bottiglie né gestisce
+collaboratori). Nessuna email parte in automatico: l'app copia un testo invito
+con il link da mandare a mano (WhatsApp, email…). Al primo accesso
+dell'invitato con quella stessa email, la RPC `claim_cellar_invites()` converte
+l'invito in collaborazione (`cellar_invites` → `cellar_guests`) e la cantina
+condivisa compare nel selettore in alto, accanto a «Mia cantina». Dalla lista
+si cambiano ruoli, si rimuovono collaboratori e si revocano inviti pendenti.
+La sicurezza resta nelle policy RLS: lettura `can_read_cellar`, scrittura
+`can_edit_cellar`, eliminazioni solo proprietario.
+
+**Migrazione richiesta:** rieseguire [`supabase/schema.sql`](supabase/schema.sql)
+in SQL Editor (idempotente): aggiunge `profiles.email`, tabella `cellar_invites`
+con RLS, RPC `claim_cellar_invites()` e grant per `authenticated`. Senza
+migrazione l'app continua a funzionare sulla propria cantina e la sezione
+Collaboratori segnala la query mancante.
+
+## Alexa: cantina a voce
+
+Skill custom it-IT (`alexa/`, endpoint Worker `POST /api/alexa`): «Alexa, apri
+Cantinero», «che bottiglia apro stasera», «cosa apro con la tagliata»,
+«aggiungi Barolo 2019», «ho aperto il Moscato» (decrementa, elimina a zero).
+Configurazione passo passo in `alexa/README.md`: servono Secret Cloudflare
+`SUPABASE_SERVICE_ROLE_KEY`, variabili `SUPABASE_URL`, `ALEXA_OWNER_EMAIL`,
+`ALEXA_SKILL_ID`. V1 privata a owner singolo, niente account linking.

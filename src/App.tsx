@@ -10,6 +10,7 @@ import { isDemoMode } from './lib/supabase'
 import { phaseAfterLoad, type AppPhase } from './lib/auth-state'
 import type { CellarState, Tasting, Wine, Wish } from './lib/types'
 import { PhotoFinder } from './PhotoFinder'
+import { ROLE_LABEL, inviteError, inviteText, permissions, type Collaborator, type GuestRole, type PendingInvite } from './lib/collaborators'
 
 type Tab = 'oggi' | 'cantina' | 'degusta' | 'abbinamenti' | 'altro'
 const TABS: { id: Tab; label: string; icon: string }[] = [
@@ -89,6 +90,8 @@ export default function App() {
   if (!state) return <div className="splash"><h1>Cantinero</h1><p>{error || 'Apro la cantina…'}</p></div>
 
   const s = stats(state.wines)
+  const perms = permissions(store.activeRole)
+  const switchCellar = async (ownerId: string) => { store.setActiveCellar(ownerId); setSelected(null); setEditing(null); setPhotoWine(null); await reload() }
   const saveWine = async (w: Wine) => {
     const saved = await store.saveWine(w)
     setState((st) => st && ({ ...st, wines: st.wines.some((x) => x.id === w.id) ? st.wines.map((x) => x.id === w.id ? saved : x) : [...st.wines, saved] }))
@@ -103,15 +106,27 @@ export default function App() {
           <h1>Cantinero</h1>
           <p>{s.bottles} bottiglie · {s.references} referenze · valore {eur(s.totalValueCents)} su {s.valuedBottles} valutate</p>
         </div>
-        <button className="primary" onClick={() => setEditing(blankWine())}>+ Bottiglia</button>
+        {perms.canEdit && <button className="primary" onClick={() => setEditing(blankWine())}>+ Bottiglia</button>}
       </header>
+      {!isDemoMode && store.cellars.length > 1 && (
+        <label className="cellar-switch">Cantina
+          <select value={store.activeCellarId ?? store.cellars[0].ownerId} onChange={(e) => void switchCellar(e.target.value)} aria-label="Seleziona cantina">
+            {store.cellars.map((c) => <option key={c.ownerId} value={c.ownerId}>{c.label}</option>)}
+          </select>
+        </label>
+      )}
+      {!isDemoMode && store.activeRole !== 'owner' && <p className="banner">Stai guardando una cantina condivisa: {ROLE_LABEL[store.activeRole]}.</p>}
       {isDemoMode && <p className="banner">Modalità demo locale: i dati restano su questo dispositivo. Collega Supabase per sincronizzarli (vedi README).</p>}
       {error && <p className="banner error">{error}</p>}
 
       <main>
-        {tab === 'oggi' && <Oggi state={state} onOpen={setSelected} onTaste={(w) => { setTasteWineId(w.id); setTab('degusta') }} />}
+        {tab === 'oggi' && <Oggi state={state} canEdit={perms.canEdit} onOpen={setSelected} onTaste={(w) => { setTasteWineId(w.id); setTab('degusta') }} />}
         {tab === 'cantina' && <Cantina wines={state.wines} tastings={state.tastings} onOpen={setSelected} />}
-        {tab === 'degusta' && (
+        {tab === 'degusta' && !perms.canEdit && (
+          <section><h2>🍷 Degustazioni</h2><p className="banner">Sola lettura: puoi leggere lo storico, ma non salvare nuove degustazioni in questa cantina.</p>
+          {state.tastings.length === 0 ? <p className="muted">Ancora nessuna degustazione.</p> : state.tastings.map((t) => <TastingRow key={t.id} t={t} />)}</section>
+        )}
+        {tab === 'degusta' && perms.canEdit && (
           <Degusta wines={state.wines} tastings={state.tastings} initialWineId={tasteWineId} onSave={async (t, wine) => {
             await store.saveTasting(t)
             if (wine) await adjust(wine, -1)
@@ -120,7 +135,7 @@ export default function App() {
         )}
         {tab === 'abbinamenti' && <Abbinamenti wines={state.wines} onOpen={setSelected} />}
         {tab === 'altro' && (
-          <Altro state={state} onWish={async (w) => { await store.saveWish(w); setState((st) => st && ({ ...st, wishlist: [w, ...st.wishlist] })) }}
+          <Altro state={state} canEdit={perms.canEdit} canDelete={perms.canDelete} onWish={async (w) => { await store.saveWish(w); setState((st) => st && ({ ...st, wishlist: [w, ...st.wishlist] })) }}
             onDeleteWish={async (id) => { await store.deleteWish(id); setState((st) => st && ({ ...st, wishlist: st.wishlist.filter((x) => x.id !== id) })) }} />
         )}
       </main>
@@ -134,7 +149,7 @@ export default function App() {
       </nav>
 
       {selected && !editing && (
-        <WineDetail wine={selected} tastings={state.tastings} onClose={() => setSelected(null)} onEdit={() => setEditing(selected)}
+        <WineDetail wine={selected} canEdit={perms.canEdit} canDelete={perms.canDelete} tastings={state.tastings} onClose={() => setSelected(null)} onEdit={() => setEditing(selected)}
           onAdjust={(d) => adjust(selected, d)}
           onTaste={() => { setTasteWineId(selected.id); setSelected(null); setTab('degusta') }}
           onPhoto={() => setPhotoWine(selected)}
@@ -152,7 +167,7 @@ function blankWine(): Wine {
   return { id: uid(), name: '', producer: '', vintage: null, type: 'rosso', region: '', denomination: '', grapes: '', quantity: 1, formatMl: 750, purchasePriceCents: null, estimatedValueCents: null, drinkFrom: null, drinkTo: null, location: '', pairings: '', notes: '', valueCheckedAt: null, valueSource: '' }
 }
 
-function Oggi({ state, onOpen, onTaste }: { state: CellarState; onOpen: (w: Wine) => void; onTaste: (w: Wine) => void }) {
+function Oggi({ state, canEdit, onOpen, onTaste }: { state: CellarState; canEdit: boolean; onOpen: (w: Wine) => void; onTaste: (w: Wine) => void }) {
   const ordered = openNowOrder(state.wines)
   const groups = STATE_ORDER.map((st) => ({ st, wines: ordered.filter((w) => maturityState(w) === st) })).filter((g) => g.wines.length)
   const counts = STATE_ORDER.map((st) => ({ st, n: state.wines.filter((w) => w.quantity > 0 && maturityState(w) === st).reduce((a, w) => a + w.quantity, 0) })).filter((c) => c.n)
@@ -173,7 +188,7 @@ function Oggi({ state, onOpen, onTaste }: { state: CellarState; onOpen: (w: Wine
           <p><MaturityBadge wine={hero} big /> <span className="muted">{MATURITY_META[maturityState(hero)].advice}</span></p>
           <p className="muted">Servizio: {servingAdvice(hero).temp} · decantazione {servingAdvice(hero).decant.toLowerCase()} · {servingAdvice(hero).glass.toLowerCase()}</p>
           <div className="row">
-            <button className="primary" onClick={() => onTaste(hero)}>Degustala ora</button>
+            {canEdit && <button className="primary" onClick={() => onTaste(hero)}>Degustala ora</button>}
             <button onClick={() => onOpen(hero)}>Scheda</button>
           </div>
         </div>
@@ -284,7 +299,7 @@ function MaturityCurve({ wine }: { wine: Wine }) {
   )
 }
 
-function WineDetail({ wine, tastings, onClose, onEdit, onAdjust, onTaste, onDelete, onPhoto }: { wine: Wine; tastings: Tasting[]; onClose: () => void; onEdit: () => void; onAdjust: (d: number) => void; onTaste: () => void; onDelete: () => void; onPhoto: () => void }) {
+function WineDetail({ wine, canEdit, canDelete, tastings, onClose, onEdit, onAdjust, onTaste, onDelete, onPhoto }: { wine: Wine; canEdit: boolean; canDelete: boolean; tastings: Tasting[]; onClose: () => void; onEdit: () => void; onAdjust: (d: number) => void; onTaste: () => void; onDelete: () => void; onPhoto: () => void }) {
   const st = maturityState(wine)
   const meta = MATURITY_META[st]
   const advice = servingAdvice(wine)
@@ -298,7 +313,7 @@ function WineDetail({ wine, tastings, onClose, onEdit, onAdjust, onTaste, onDele
       <p><MaturityBadge wine={wine} big /> {rating != null && <span className="rating">★ {rating.toFixed(1)} tuo voto ({mine.length} degustazioni)</span>}</p>
       <p className="ais-note"><strong>{meta.ais}.</strong> {meta.advice}</p>
       {wine.photoUrl && <div className="detail-photo checker"><img src={wine.photoUrl} alt={`Bottiglia ${wine.name}`} /></div>}
-      <div className="row"><button onClick={onPhoto}>📸 {wine.photoUrl ? 'Cambia foto' : 'Trova foto'}</button></div>
+      {canEdit && <div className="row"><button onClick={onPhoto}>📸 {wine.photoUrl ? 'Cambia foto' : 'Trova foto'}</button></div>}
       <MaturityCurve wine={wine} />
       <dl>
         <div><dt>Tipologia</dt><dd>{TYPE_LABEL[wine.type]} · {wine.formatMl} ml{wine.alcohol ? ` · ${wine.alcohol}% vol` : ''}</dd></div>
@@ -320,13 +335,13 @@ function WineDetail({ wine, tastings, onClose, onEdit, onAdjust, onTaste, onDele
       {mine.length > 0 && <><h3 className="group-title">Le tue degustazioni</h3>{mine.map((t) => <TastingRow key={t.id} t={t} />)}</>}
       <div className="row">
         <span>Bottiglie: <strong>{wine.quantity}</strong></span>
-        <button onClick={() => onAdjust(-1)} disabled={wine.quantity === 0}>−1 aperta</button>
-        <button onClick={() => onAdjust(1)}>+1</button>
+        {canEdit && <><button onClick={() => onAdjust(-1)} disabled={wine.quantity === 0}>−1 aperta</button>
+        <button onClick={() => onAdjust(1)}>+1</button></>}
       </div>
       <div className="row">
-        <button className="primary" onClick={onTaste} disabled={wine.quantity === 0}>🍷 Degusta con il Sommelier</button>
-        <button onClick={onEdit}>Modifica</button>
-        <button className="danger" onClick={() => { if (confirm(`Eliminare ${wine.name}?`)) onDelete() }}>Elimina</button>
+        {canEdit && <button className="primary" onClick={onTaste} disabled={wine.quantity === 0}>🍷 Degusta con il Sommelier</button>}
+        {canEdit && <button onClick={onEdit}>Modifica</button>}
+        {canDelete && <button className="danger" onClick={() => { if (confirm(`Eliminare ${wine.name}?`)) onDelete() }}>Elimina</button>}
       </div>
     </div>
   )
@@ -598,7 +613,7 @@ function Abbinamenti({ wines, onOpen }: { wines: Wine[]; onOpen: (w: Wine) => vo
   )
 }
 
-function Altro({ state, onWish, onDeleteWish }: { state: CellarState; onWish: (w: Wish) => Promise<void>; onDeleteWish: (id: string) => Promise<void> }) {
+function Altro({ state, canEdit, canDelete, onWish, onDeleteWish }: { state: CellarState; canEdit: boolean; canDelete: boolean; onWish: (w: Wish) => Promise<void>; onDeleteWish: (id: string) => Promise<void> }) {
   const s = stats(state.wines)
   const profile = tasteProfile(state.tastings, state.wines)
   const by = (key: (w: Wine) => string) => {
@@ -638,17 +653,18 @@ function Altro({ state, onWish, onDeleteWish }: { state: CellarState; onWish: (w
       {profile.rebuyRate != null && <p className="muted">Ricomprare: sì nel {Math.round(profile.rebuyRate * 100)}% delle degustazioni valutate.</p>}
 
       <h2>Wishlist</h2>
-      <form className="row" onSubmit={async (e) => { e.preventDefault(); if (wish.trim()) { await onWish({ id: uid(), name: wish.trim(), producer: '', vintage: null, notes: '' }); setWish('') } }}>
+      {canEdit && <form className="row" onSubmit={async (e) => { e.preventDefault(); if (wish.trim()) { await onWish({ id: uid(), name: wish.trim(), producer: '', vintage: null, notes: '' }); setWish('') } }}>
         <input placeholder="Vino desiderato" value={wish} onChange={(e) => setWish(e.target.value)} />
         <button className="primary" type="submit">Aggiungi</button>
-      </form>
+      </form>}
       {state.wishlist.map((w) => (
         <div className="card static" key={w.id}>
           <span className="card-main"><strong>{w.name}</strong>{w.notes && <small>{w.notes}</small>}</span>
-          <button onClick={() => onDeleteWish(w.id)}>Rimuovi</button>
+          {canDelete && <button onClick={() => onDeleteWish(w.id)}>Rimuovi</button>}
         </div>
       ))}
 
+      <CollaboratorsSection />
       <h2>Dati</h2>
       <p className="muted">{isDemoMode
         ? 'Modalità demo: dati salvati solo su questo dispositivo. Collega Supabase (README) per account, sincronizzazione e ospiti.'
@@ -659,6 +675,79 @@ function Altro({ state, onWish, onDeleteWish }: { state: CellarState; onWish: (w
         const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'cantinero-export.json'; a.click()
       }}>Esporta JSON</button>
     </section>
+  )
+}
+
+function CollaboratorsSection() {
+  const [collaborators, setCollaborators] = useState<Collaborator[]>([])
+  const [invites, setInvites] = useState<PendingInvite[]>([])
+  const [email, setEmail] = useState('')
+  const [role, setRole] = useState<GuestRole>('viewer')
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+  const [loaded, setLoaded] = useState(false)
+  const refresh = useCallback(async () => {
+    try {
+      const r = await store.collaborators()
+      setCollaborators(r.collaborators); setInvites(r.invites); setErr('')
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Errore collaboratori') }
+    finally { setLoaded(true) }
+  }, [])
+  useEffect(() => { if (!isDemoMode) void refresh() }, [refresh])
+  if (isDemoMode) return (
+    <><h2>👥 Collaboratori</h2>
+    <p className="muted">In modalità demo non si possono invitare collaboratori: collega Supabase per condividere la cantina.</p></>
+  )
+  const act = async (fn: () => Promise<void>, ok: string) => {
+    setMsg(''); setErr('')
+    try { await fn(); await refresh(); setMsg(ok) }
+    catch (e) { setErr(e instanceof Error ? e.message : 'Operazione non riuscita') }
+  }
+  const copyInvite = async (forEmail: string, r: GuestRole) => {
+    const text = inviteText(window.location.origin, r, store.userEmail)
+    try { await navigator.clipboard.writeText(text); setMsg(`Testo invito per ${forEmail} copiato: incollalo dove vuoi (WhatsApp, email…).`) }
+    catch { setMsg(text) }
+  }
+  const roleSelect = (value: GuestRole, onChange: (r: GuestRole) => void, label: string) => (
+    <select value={value} aria-label={label} onChange={(e) => onChange(e.target.value as GuestRole)}>
+      <option value="viewer">Viewer — sola lettura</option>
+      <option value="editor">Editor — può modificare</option>
+    </select>
+  )
+  return (
+    <>
+      <h2>👥 Collaboratori</h2>
+      <p className="muted">Invita per email anche chi non ha ancora un account: al primo accesso con quella email (Google o password) la tua cantina comparirà nel suo selettore. Nessuna email parte in automatico: copia il testo invito e mandalo tu.</p>
+      <form className="row wrap" onSubmit={(e) => {
+        e.preventDefault()
+        const problem = inviteError(email, store.userEmail, collaborators, invites)
+        if (problem) { setErr(problem); setMsg(''); return }
+        void act(async () => { await store.inviteCollaborator(email, role); await copyInvite(email, role); setEmail('') }, 'Invito creato.')
+      }}>
+        <input type="email" placeholder="email@esempio.it" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Email collaboratore" />
+        {roleSelect(role, setRole, 'Ruolo invitato')}
+        <button className="primary" type="submit">Invita</button>
+      </form>
+      {err && <p className="banner error">{err}</p>}
+      {msg && <p className="banner">{msg}</p>}
+      {loaded && collaborators.length === 0 && invites.length === 0 && !err && <p className="muted">Nessun collaboratore ancora.</p>}
+      {collaborators.map((c) => (
+        <div className="card static" key={c.guestId}>
+          <span className="card-main"><strong>{c.name || c.email || 'Collaboratore'}</strong><small>{c.email} · attivo</small></span>
+          {roleSelect(c.role, (r) => void act(() => store.setCollaboratorRole(c.guestId, r), 'Ruolo aggiornato.'), `Ruolo di ${c.email}`)}
+          <button onClick={() => { if (confirm(`Rimuovere ${c.email} dai collaboratori?`)) void act(() => store.removeCollaborator(c.guestId), 'Collaboratore rimosso.') }}>Rimuovi</button>
+        </div>
+      ))}
+      {invites.map((i) => (
+        <div className="card static" key={i.id}>
+          <span className="card-main"><strong>{i.email}</strong><small>invito pendente · in attesa del primo accesso</small></span>
+          {roleSelect(i.role, (r) => void act(() => store.setInviteRole(i.id, r), 'Ruolo invito aggiornato.'), `Ruolo invito ${i.email}`)}
+          <button onClick={() => void copyInvite(i.email, i.role)}>Copia invito</button>
+          <button onClick={() => { if (confirm(`Revocare l'invito a ${i.email}?`)) void act(() => store.revokeInvite(i.id), 'Invito revocato.') }}>Revoca</button>
+        </div>
+      ))}
+      <p className="muted small">Viewer: sola lettura. Editor: aggiunge e modifica bottiglie, degustazioni e foto, ma non elimina bottiglie né gestisce collaboratori.</p>
+    </>
   )
 }
 
