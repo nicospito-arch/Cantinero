@@ -71,6 +71,10 @@ dt { color: var(--muted); font-size: .82rem; } dd { margin: 2px 0 0; }
 .splash { max-width: 420px; margin: 12dvh auto; padding: 20px; text-align: center; }
 .splash.login { text-align: left; } .splash.login h1 { text-align: center; }
 .splash button { width: 100%; margin-top: 10px; }
+button.google { background: #fff; border-color: #dadce0; color: #3c4043; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 10px; }
+.google-g { font-weight: 800; font-size: 1.15rem; color: #4285f4; line-height: 1; }
+.login-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: .85rem; margin: 20px 0 4px; text-align: center; }
+.login-divider::before, .login-divider::after { content: ''; flex: 1; border-top: 1px solid #45333b; }
 
 /* Stato evolutivo AIS, curva, sommelier */
 .badge { display:inline-flex; align-items:center; gap:4px; font-size:.8rem; font-weight:700; color:var(--badge); border:1px solid var(--badge); border-radius:99px; padding:2px 9px; background:color-mix(in srgb, var(--badge) 14%, transparent); white-space:nowrap; }

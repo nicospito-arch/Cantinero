@@ -620,21 +620,39 @@ function Altro({ state, onWish, onDeleteWish }: { state: CellarState; onWish: (w
 function Login({ onDone }: { onDone: () => Promise<void> }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(() => {
+    const params = new URLSearchParams(window.location.hash.replace(/^#/, '') || window.location.search)
+    return params.get('error_description') ?? params.get('error') ?? ''
+  })
+  const [busy, setBusy] = useState<'google' | 'password' | null>(null)
   const run = async (fn: () => Promise<void>) => {
-    setBusy(true); setError('')
-    try { await fn(); await onDone() } catch (e) { setError(e instanceof Error ? e.message : 'Errore') } finally { setBusy(false) }
+    setBusy('password'); setError('')
+    try { await fn(); await onDone() } catch (e) { setError(e instanceof Error ? e.message : 'Errore') } finally { setBusy(null) }
+  }
+  const google = async () => {
+    setBusy('google'); setError('')
+    try { await store.signInWithGoogle() }
+    catch (e) {
+      setError(e instanceof Error ? e.message : 'Accesso con Google non riuscito')
+      setBusy(null)
+    }
+    // In caso di successo il browser viene reindirizzato a Google:
+    // lo stato busy resta attivo finché la pagina non lascia Cantinero.
   }
   return (
     <div className="splash login">
       <h1>Cantinero</h1>
       <p>Accedi alla tua cantina.</p>
+      <button className="google big" disabled={busy !== null} onClick={google}>
+        <span className="google-g" aria-hidden>G</span>
+        {busy === 'google' ? 'Reindirizzamento a Google…' : 'Continua con Google'}
+      </button>
+      <p className="login-divider"><span>oppure con email</span></p>
       <label>Email<input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
       <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
       {error && <p className="banner error">{error}</p>}
-      <button className="primary big" disabled={busy} onClick={() => run(() => store.signIn(email, password))}>Accedi</button>
-      <button disabled={busy} onClick={() => run(() => store.signUp(email, password))}>Crea account</button>
+      <button className="primary big" disabled={busy !== null} onClick={() => run(() => store.signIn(email, password))}>Accedi</button>
+      <button disabled={busy !== null} onClick={() => run(() => store.signUp(email, password))}>Crea account</button>
     </div>
   )
 }

@@ -50,6 +50,7 @@ export interface Store {
   saveWish(w: Wish): Promise<void>
   deleteWish(id: string): Promise<void>
   signIn(email: string, password: string): Promise<void>
+  signInWithGoogle(): Promise<void>
   signUp(email: string, password: string): Promise<void>
   signOut(): Promise<void>
 }
@@ -70,6 +71,7 @@ class DemoStore implements Store {
   async saveWish(w: Wish) { this.state.wishlist.unshift(w); this.commit() }
   async deleteWish(id: string) { this.state.wishlist = this.state.wishlist.filter((w) => w.id !== id); this.commit() }
   async signIn() { throw new Error('Modalità demo: imposta VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY per il login.') }
+  async signInWithGoogle() { return this.signIn() }
   async signUp() { return this.signIn() }
   async signOut() { /* demo */ }
 }
@@ -156,6 +158,13 @@ class SupabaseStore implements Store {
 
   async signIn(email: string, password: string) {
     const { error } = await supabase!.auth.signInWithPassword({ email, password })
+    if (error) throw error
+  }
+  async signInWithGoogle() {
+    const { error } = await supabase!.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: window.location.origin },
+    })
     if (error) throw error
   }
   async signUp(email: string, password: string) {
