@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { eur, pairingsFor, stats } from './lib/cellar'
 import {
   AIS_SCALES, AROMA_FAMILIES, MATURITY_META, maturityCurve, maturityPosition,
@@ -7,6 +7,7 @@ import {
 } from './lib/sommelier'
 import { store, uid } from './lib/store'
 import { isDemoMode } from './lib/supabase'
+import { phaseAfterLoad, type AppPhase } from './lib/auth-state'
 import type { CellarState, Tasting, Wine, Wish } from './lib/types'
 
 type Tab = 'oggi' | 'cantina' | 'degusta' | 'abbinamenti' | 'altro'
@@ -35,18 +36,54 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('oggi')
   const [state, setState] = useState<CellarState | null>(null)
   const [error, setError] = useState('')
-  const [needsLogin, setNeedsLogin] = useState(false)
+  const [phase, setPhase] = useState<AppPhase>('loading')
   const [selected, setSelected] = useState<Wine | null>(null)
   const [editing, setEditing] = useState<Wine | null>(null)
   const [tasteWineId, setTasteWineId] = useState('')
 
-  const reload = async () => {
-    try { setState(await store.load()); setNeedsLogin(false); setError('') }
-    catch (e) { if (!isDemoMode) setNeedsLogin(true); setError(e instanceof Error ? e.message : 'Errore di caricamento') }
-  }
-  useEffect(() => { void reload() }, [])
+  const loadingRef = useRef(false)
+  const reload = useCallback(async () => {
+    if (loadingRef.current) return
+    loadingRef.current = true
+    try {
+      const hasSession = isDemoMode || await store.hasSession()
+      if (!hasSession) { setPhase('login'); return }
+      try {
+        setState(await store.load()); setError(''); setPhase('ready')
+      } catch (e) {
+        // Sessione presente ma dati non caricati (es. schema Supabase non
+        // ancora eseguito): errore reale con Riprova/Esci, mai login,
+        // altrimenti dopo Google si rientra in loop.
+        setError(e instanceof Error ? e.message : 'Errore di caricamento')
+        setPhase(phaseAfterLoad(true, e))
+      }
+    } finally {
+      loadingRef.current = false
+      // Pulisci token/errori OAuth dall'URL dopo averli processati.
+      if (/access_token=|error_description=/.test(window.location.hash)) {
+        history.replaceState(null, '', window.location.pathname + window.location.search)
+      }
+    }
+  }, [])
+  useEffect(() => {
+    void reload()
+    return store.onAuthChange((signedIn) => {
+      if (signedIn) void reload()
+      else { setState(null); setPhase('login') }
+    })
+  }, [reload])
 
-  if (needsLogin) return <Login onDone={reload} />
+  if (phase === 'login') return <Login onDone={reload} />
+  if (phase === 'load-error') return (
+    <div className="splash login">
+      <h1>Cantinero</h1>
+      <p>Accesso riuscito{store.userEmail ? ` come ${store.userEmail}` : ''}, ma non riesco a caricare i dati della cantina.</p>
+      <p className="banner error">{error}</p>
+      <p className="muted">Se lo schema Supabase non è ancora stato eseguito, le tabelle mancano: esegui supabase/schema.sql e poi supabase/seed.sql, quindi riprova.</p>
+      <button className="primary big" onClick={() => { setPhase('loading'); void reload() }}>Riprova</button>
+      <button onClick={async () => { await store.signOut(); setState(null); setPhase('login') }}>Esci</button>
+    </div>
+  )
   if (!state) return <div className="splash"><h1>Cantinero</h1><p>{error || 'Apro la cantina…'}</p></div>
 
   const s = stats(state.wines)
