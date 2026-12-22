@@ -4,6 +4,8 @@
  * Senza secret l'API risponde 501 e il client usa il narratore locale.
  * Provider: endpoint OpenAI-compatibile configurabile con AI_BASE_URL / AI_MODEL.
  */
+import { validateImageUrl, type PhotoCandidate } from './lib/photo-core'
+
 interface Env {
   ASSETS: { fetch: (req: Request) => Promise<Response> }
   AI_API_KEY?: string
@@ -13,6 +15,35 @@ interface Env {
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+
+const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126 Safari/537.36'
+async function fetchTimeout(url: string, ms = 9000): Promise<Response> {
+  const c = new AbortController(); const t = setTimeout(() => c.abort(), ms)
+  try { return await fetch(url, { headers: { 'user-agent': UA, accept: '*/*' }, signal: c.signal, redirect: 'follow' }) }
+  finally { clearTimeout(t) }
+}
+async function searchDuckDuckGo(q: string): Promise<PhotoCandidate[]> {
+  const page = await (await fetchTimeout(`https://duckduckgo.com/?q=${encodeURIComponent(q)}&iax=images&ia=images`)).text()
+  const vqd = page.match(/vqd=["']?([\d-]+)/)?.[1]
+  if (!vqd) return []
+  const res = await fetchTimeout(`https://duckduckgo.com/i.js?l=it-it&o=json&q=${encodeURIComponent(q)}&vqd=${vqd}&f=,,,&p=1`)
+  if (!res.ok) return []
+  const data = await res.json() as { results?: { image: string; thumbnail: string; url: string; title: string }[] }
+  return (data.results ?? []).flatMap((r) => validateImageUrl(r.image)
+    ? [{ url: r.image, thumbnail: r.thumbnail, source: safeHost(r.url), title: r.title ?? '' }] : [])
+}
+function safeHost(u: string) { try { return new URL(u).hostname } catch { return '' } }
+async function searchBing(q: string): Promise<PhotoCandidate[]> {
+  const html = await (await fetchTimeout(`https://www.bing.com/images/search?q=${encodeURIComponent(q)}&form=HDRSC2`)).text()
+  const out: PhotoCandidate[] = []
+  for (const m of html.matchAll(/murl&quot;:&quot;(https:[^&]+?)&quot;.*?turl&quot;:&quot;(https:[^&]+?)&quot;/g)) {
+    const url = m[1].replace(/\\\//g, '/'), thumb = m[2].replace(/\\\//g, '/')
+    if (validateImageUrl(url)) out.push({ url, thumbnail: thumb, source: safeHost(url), title: '' })
+    if (out.length >= 24) break
+  }
+  return out
+}
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
@@ -39,6 +70,31 @@ export default {
       const data = (await res.json()) as { choices?: { message?: { content?: string } }[] }
       const summary = data.choices?.[0]?.message?.content?.trim()
       return summary ? json({ summary }) : json({ error: 'Risposta IA vuota' }, 502)
+    }
+
+    if (url.pathname === '/api/bottle-photo' && req.method === 'GET') {
+      const q = (url.searchParams.get('q') ?? '').trim().slice(0, 160)
+      if (q.length < 3) return json({ error: 'Query troppo corta' }, 400)
+      try {
+        let results = await searchDuckDuckGo(q).catch(() => [] as PhotoCandidate[])
+        if (!results.length) results = await searchBing(q).catch(() => [] as PhotoCandidate[])
+        const seen = new Set<string>()
+        results = results.filter((r) => !seen.has(r.url) && seen.add(r.url)).slice(0, 24)
+        return json({ results })
+      } catch { return json({ error: 'Ricerca immagini non riuscita, riprova.' }, 502) }
+    }
+    if (url.pathname === '/api/bottle-photo/image' && req.method === 'GET') {
+      const target = validateImageUrl(url.searchParams.get('url') ?? '')
+      if (!target) return json({ error: 'URL immagine non valido o non pubblico' }, 400)
+      try {
+        const res = await fetchTimeout(target.href, 12000)
+        if (!res.ok || !validateImageUrl(res.url)) return json({ error: `Immagine non scaricabile (HTTP ${res.status})` }, 502)
+        const type = res.headers.get('content-type') ?? ''
+        if (!type.startsWith('image/')) return json({ error: 'Il link non è un’immagine' }, 502)
+        const buf = await res.arrayBuffer()
+        if (buf.byteLength > 8 * 1024 * 1024) return json({ error: 'Immagine troppo grande (max 8 MB)' }, 502)
+        return new Response(buf, { headers: { 'content-type': type, 'cache-control': 'private, max-age=3600' } })
+      } catch { return json({ error: 'Download immagine non riuscito' }, 502) }
     }
     if (url.pathname.startsWith('/api/')) return json({ error: 'Non trovato' }, 404)
     return env.ASSETS.fetch(req)

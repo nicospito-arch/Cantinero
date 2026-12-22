@@ -26,6 +26,9 @@ export interface Wine {
   decantMinutes?: number | null
   glass?: string
   alcohol?: number | null
+  labelPath?: string | null
+  /** URL visualizzabile foto (signed URL Supabase o dataURL demo), runtime. */
+  photoUrl?: string | null
 }
 
 export interface Tasting {

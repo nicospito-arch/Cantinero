@@ -8,7 +8,7 @@ const LS_KEY = 'cantinero-state-v1'
 function demoState(): CellarState {
   try {
     const raw = localStorage.getItem(LS_KEY)
-    if (raw) return JSON.parse(raw) as CellarState
+    if (raw) { const st = JSON.parse(raw) as CellarState; for (const w of st.wines) if (w.labelPath?.startsWith('data:')) w.photoUrl = w.labelPath; return st }
   } catch { /* stato corrotto: riparte dal seed */ }
   return { wines: SEED_WINES, tastings: [], wishlist: [] }
 }
@@ -27,7 +27,7 @@ const wineFromRow = (r: any): Wine => ({
   valueCheckedAt: r.value_checked_at, valueSource: r.value_source ?? '',
   peakFrom: r.peak_from ?? null, peakTo: r.peak_to ?? null,
   servingTempC: r.serving_temp_c ?? '', decantMinutes: r.decant_minutes ?? null,
-  glass: r.glass ?? '', alcohol: r.alcohol ?? null,
+  glass: r.glass ?? '', alcohol: r.alcohol ?? null, labelPath: r.label_path ?? null,
 })
 const wineToRow = (w: Wine, ownerId: string) => ({
   owner_id: ownerId, name: w.name, producer: w.producer, vintage: w.vintage, type: w.type,
@@ -39,6 +39,7 @@ const wineToRow = (w: Wine, ownerId: string) => ({
   peak_from: w.peakFrom ?? null, peak_to: w.peakTo ?? null,
   serving_temp_c: w.servingTempC ?? '', decant_minutes: w.decantMinutes ?? null,
   glass: w.glass ?? '', alcohol: w.alcohol ?? null,
+  label_path: w.labelPath && !w.labelPath.startsWith('data:') ? w.labelPath : null,
 })
 
 export interface Store {
@@ -47,6 +48,7 @@ export interface Store {
   load(): Promise<CellarState>
   saveWine(w: Wine): Promise<Wine>
   deleteWine(id: string): Promise<void>
+  saveWinePhoto(wine: Wine, png: Blob): Promise<Wine>
   saveTasting(t: Tasting): Promise<void>
   saveWish(w: Wish): Promise<void>
   deleteWish(id: string): Promise<void>
@@ -72,6 +74,12 @@ class DemoStore implements Store {
     this.commit(); return w
   }
   async deleteWine(id: string) { this.state.wines = this.state.wines.filter((w) => w.id !== id); this.commit() }
+  async saveWinePhoto(wine: Wine, png: Blob) {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.onerror = reject; r.readAsDataURL(png)
+    })
+    return this.saveWine({ ...wine, labelPath: dataUrl, photoUrl: dataUrl })
+  }
   async saveTasting(t: Tasting) { this.state.tastings.unshift(t); this.commit() }
   async saveWish(w: Wish) { this.state.wishlist.unshift(w); this.commit() }
   async deleteWish(id: string) { this.state.wishlist = this.state.wishlist.filter((w) => w.id !== id); this.commit() }
@@ -114,8 +122,15 @@ class SupabaseStore implements Store {
       supabase!.from('wishlist').select('*').order('created_at', { ascending: false }),
     ])
     for (const r of [wines, tastings, wishlist]) if (r.error) throw r.error
+    const mapped = (wines.data ?? []).map(wineFromRow)
+    const paths = mapped.map((w) => w.labelPath).filter((x): x is string => !!x)
+    if (paths.length) {
+      const { data: signed } = await supabase!.storage.from('labels').createSignedUrls(paths, 60 * 60 * 12)
+      const byPath = new Map((signed ?? []).map((x) => [x.path, x.signedUrl]))
+      for (const w of mapped) if (w.labelPath) w.photoUrl = byPath.get(w.labelPath) ?? null
+    }
     return {
-      wines: (wines.data ?? []).map(wineFromRow),
+      wines: mapped,
       tastings: (tastings.data ?? []).map((r: any) => ({
         id: r.id, wineId: r.wine_id, wineName: r.wine_name, date: r.date, score: r.score,
         visual: r.visual ?? '', nose: r.nose ?? '', palate: r.palate ?? '', notes: r.notes ?? '',
@@ -145,6 +160,16 @@ class SupabaseStore implements Store {
   async deleteWine(id: string) {
     const { error } = await supabase!.from('wines').delete().eq('id', id)
     if (error) throw error
+  }
+  async saveWinePhoto(wine: Wine, png: Blob) {
+    const user = await this.requireUser()
+    const path = `${user.id}/${wine.id}.png`
+    const { error } = await supabase!.storage.from('labels')
+      .upload(path, png, { contentType: 'image/png', upsert: true })
+    if (error) throw error
+    const saved = await this.saveWine({ ...wine, labelPath: path })
+    const { data } = await supabase!.storage.from('labels').createSignedUrl(path, 60 * 60 * 12)
+    return { ...saved, photoUrl: data?.signedUrl ?? null }
   }
 
   async saveTasting(t: Tasting) {
