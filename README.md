@@ -1,2 +1,139 @@
-# Cantinero
-La tua Webapp per gestire la tua personalissima cantina!
+# Cantinero — la tua cantina personale
+
+Webapp per gestire la cantina di Nicolò: bottiglie, finestre di consumo e apogeo,
+degustazioni guidate stile AIS, abbinamenti cibo-vino, wishlist e statistiche.
+In italiano, mobile-first, con barra laterale su desktop. Cinque sezioni:
+**Oggi** (da aprire ora), **Cantina**, **Degusta**, **Abbinamenti**, **Altro**.
+
+Nasce dalla vecchia app Base44 «Cantina — il tuo sommelier tascabile», ricreata
+correggendone i difetti: prezzi mancanti esclusi dai calcoli (niente più «+3444%»),
+bottiglie e referenze sempre distinte, finestre di consumo validate, duplicati
+uniti. Il seed contiene le **24 referenze / 31 bottiglie** verificate e con valore
+riattualizzato il 22 dicembre 2026.
+
+## Architettura
+
+| Pezzo | Scelta | Perché |
+|---|---|---|
+| Frontend | Vite + React + TypeScript (SPA) | Semplice, veloce, nessun server da mantenere |
+| Hosting | Cloudflare Workers (static assets) + Workers Builds da GitHub | Deploy automatico a ogni merge su `main`, come PALCO |
+| Database/Auth | Supabase (Postgres, Auth, Storage) via `@supabase/supabase-js` | Login, Row Level Security e foto etichette già pronti |
+| Codice | GitHub `nicospito-arch/Cantinero` | PR con ok esplicito prima del merge, come PALCO |
+
+**Perché niente Hyperdrive:** Hyperdrive serve a un Worker per interrogare Postgres
+direttamente con credenziali di database. Per un'app personale aggiungerebbe
+complessità e aggirerebbe Auth e RLS di Supabase, che sono esattamente il modello
+di sicurezza che vogliamo (ogni utente vede solo la sua cantina, gli ospiti
+«cantiniere» hanno ruolo viewer/editor). Il client parla con Supabase usando la
+**anon key**, che è pubblica per design: la sicurezza sta nelle policy RLS di
+[`supabase/schema.sql`](supabase/schema.sql). Un'API Worker si aggiungerà solo se
+servirà nascondere un segreto (es. una chiave IA): in quel caso il segreto va in
+Cloudflare → Settings → Variables and Secrets, mai nel repo.
+
+Senza variabili Supabase l'app gira in **modalità demo locale** con il seed e
+salvataggio su `localStorage`: utile per provarla subito, i dati non si sincronizzano.
+
+## Avvio locale
+
+```bash
+npm install
+npm run dev        # http://localhost:5173 (demo locale senza .env.local)
+npm test           # test su seed, statistiche, maturità, abbinamenti
+npm run build      # build di produzione in dist/
+```
+
+Per collegare Supabase in locale: copia `.env.example` in `.env.local` e inserisci
+URL e anon key del tuo progetto.
+
+## Messa in produzione (passi per Nicolò, una volta sola)
+
+### 1. Supabase — database e login
+
+1. Vai su [supabase.com](https://supabase.com) → **New project** (nome: `cantinero`,
+   regione EU, password database da conservare nel tuo gestore password).
+2. **SQL Editor** → incolla ed esegui [`supabase/schema.sql`](supabase/schema.sql)
+   (tabelle `profiles`, `cellar_guests`, `wines`, `tastings`, `wishlist`, policy RLS,
+   bucket Storage `labels` per le foto etichette).
+3. **Authentication → Users → Add user**: crea il tuo utente (email + password).
+   In alternativa registrati dalla schermata di login dell'app dopo il deploy.
+4. **SQL Editor** → esegui [`supabase/seed.sql`](supabase/seed.sql): carica le tue
+   24 referenze verificate sul tuo utente. È idempotente: se la cantina ha già
+   bottiglie non inserisce nulla. (Se usi un'email diversa da quella nel file,
+   correggila prima.)
+5. **Project Settings → API**: copia **Project URL** e **anon public key**.
+   La `service_role` key non serve e non va mai messa nel frontend o nel repo.
+6. Consigliato: **Authentication → Providers → Email**: disattiva «Allow new users
+   to sign up» dopo aver creato il tuo account, così nessuno può registrarsi.
+
+### 2. Cloudflare — hosting e deploy da GitHub
+
+1. Dashboard Cloudflare → **Workers & Pages → Create → Import a repository** →
+   collega GitHub e scegli **`nicospito-arch/Cantinero`**.
+2. Impostazioni di build (Workers Builds):
+   - **Build command:** `npm run build`
+   - **Deploy command:** `npx wrangler deploy` (predefinito)
+   - **Root directory:** `/`
+   - Branch di produzione: `main`
+3. **Settings → Variables and Secrets** (build variables): aggiungi
+   - `VITE_SUPABASE_URL` = Project URL Supabase
+   - `VITE_SUPABASE_ANON_KEY` = anon public key
+   
+   Sono variabili pubbliche incorporate nella build; eventuali segreti futuri
+   (chiavi IA) vanno come **Secret**, non come variabili `VITE_*`.
+4. Salva e fai partire il primo deploy. Da quel momento ogni merge su `main`
+   pubblica automaticamente, come PALCO; le PR generano anteprime se attivi
+   «Builds for non-production branches».
+
+### 3. Verifica
+
+Apri l'URL `cantinero.<tuo-account>.workers.dev`, accedi con l'utente Supabase e
+controlla: 31 bottiglie / 24 referenze, valore circa 451 € sulle 29 valutate,
+Albana 2008 segnalata oltre finestra, Mezzetti e Sagrantino «da verificare».
+
+## Struttura
+
+```
+src/
+  App.tsx          interfaccia (5 sezioni, scheda bottiglia, degustazione AIS)
+  lib/types.ts     tipi Wine / Tasting / Wish
+  lib/seed.ts      le 24 referenze verificate (demo locale)
+  lib/cellar.ts    statistiche, maturità, abbinamenti locali
+  lib/store.ts     accesso dati: Supabase oppure demo localStorage
+  lib/supabase.ts  client Supabase da variabili VITE_*
+supabase/
+  schema.sql       tabelle, RLS, ospiti, Storage etichette
+  seed.sql         caricamento vini verificati sul tuo utente (idempotente)
+  seed-wines.json  stesso seed in JSON
+wrangler.jsonc     configurazione Cloudflare Workers (static assets, SPA)
+```
+
+## Regole di lavoro
+
+- Niente merge su `main` senza ok esplicito di Nicolò: `main` è produzione.
+- Nessun segreto nel repo: solo anon key pubblica nelle variabili di build.
+- Prezzi mancanti = sconosciuti, mai zero: i totali dichiarano sempre la copertura.
+
+## Stato evolutivo AIS e Sommelier AI
+
+Ogni bottiglia mostra ovunque il suo **stato evolutivo** con badge colore+icona:
+🌱 Giovane, 🛢️ In affinamento, ✅ Pronta, ⭐ In apogeo, 🍂 Matura, 📉 In declino,
+⚠️ Oltre finestra, ❔ Da definire. Lo stato deriva da annata e finestra di consumo
+(apogeo = tratto centrale-alto, sovrascrivibile con `peak_from`/`peak_to`); la scheda
+bottiglia disegna la **curva di maturazione** con il punto «oggi» e indica temperatura
+di servizio, decantazione, calice e apertura consigliata. «Oggi» ordina per urgenza
+e raggruppa per stato; «Cantina» filtra per stato e ordina per urgenza/valore/annata.
+
+Spunti da Vivino/Oeni adattati a un'app personale senza database esterno: voto
+personale per referenza, profilo di gusto dalle proprie degustazioni (aromi, tipologie,
+regioni, tasso di riacquisto), abbinamenti con prima scelta del sommelier, statistiche
+per stato/tipologia/regione, wishlist, valore con copertura dichiarata. Scansione
+etichetta e rating community richiederebbero un database esterno: non inclusi.
+
+La **degustazione Sommelier** è un percorso guidato in 5 passi (Preparazione, Vista,
+Olfatto con ruota degli aromi per famiglie AIS, Gusto, Finale) con scale AIS a chip,
+nessun valore preimpostato, feedback del sommelier a ogni passo e scheda narrativa
+generata localmente con regole. Facoltativo: pulsante «Rifinisci con Sommelier AI»,
+che chiama `POST /api/sommelier` sul Worker Cloudflare. Per attivarlo imposta in
+Cloudflare → Settings → Variables and Secrets il **Secret** `AI_API_KEY` (e se vuoi
+`AI_BASE_URL`/`AI_MODEL` per un provider OpenAI-compatibile). Senza secret l'API
+risponde 501 e resta la scheda locale completa: nessuna chiave nel client o nel repo.

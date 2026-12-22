@@ -1,0 +1,640 @@
+import { useEffect, useMemo, useState } from 'react'
+import { eur, pairingsFor, stats } from './lib/cellar'
+import {
+  AIS_SCALES, AROMA_FAMILIES, MATURITY_META, maturityCurve, maturityPosition,
+  maturityState, openNowOrder, personalRating, servingAdvice, sommelierSummary,
+  tasteProfile, type MaturityState,
+} from './lib/sommelier'
+import { store, uid } from './lib/store'
+import { isDemoMode } from './lib/supabase'
+import type { CellarState, Tasting, Wine, Wish } from './lib/types'
+
+type Tab = 'oggi' | 'cantina' | 'degusta' | 'abbinamenti' | 'altro'
+const TABS: { id: Tab; label: string; icon: string }[] = [
+  { id: 'oggi', label: 'Oggi', icon: '◐' },
+  { id: 'cantina', label: 'Cantina', icon: '▦' },
+  { id: 'degusta', label: 'Degusta', icon: '🍷' },
+  { id: 'abbinamenti', label: 'Abbinamenti', icon: '🍽' },
+  { id: 'altro', label: 'Altro', icon: '≡' },
+]
+const TYPE_LABEL: Record<Wine['type'], string> = { rosso: 'Rosso', bianco: 'Bianco', rosato: 'Rosato', spumante: 'Spumante', dolce: 'Dolce', altro: 'Altro' }
+const STATE_ORDER: MaturityState[] = ['oltre', 'declino', 'matura', 'apogeo', 'pronta', 'affinamento', 'giovane', 'ignota']
+
+export function MaturityBadge({ wine, big }: { wine: Wine; big?: boolean }) {
+  const st = maturityState(wine)
+  const m = MATURITY_META[st]
+  return (
+    <span className={`badge ${big ? 'big-badge' : ''}`} style={{ ['--badge' as string]: m.color }} title={`${m.ais}. ${m.advice}`}>
+      <span aria-hidden>{m.icon}</span> {m.label}
+      {wine.drinkFrom ? <span className="badge-window"> {wine.drinkFrom}–{wine.drinkTo}</span> : null}
+    </span>
+  )
+}
+
+export default function App() {
+  const [tab, setTab] = useState<Tab>('oggi')
+  const [state, setState] = useState<CellarState | null>(null)
+  const [error, setError] = useState('')
+  const [needsLogin, setNeedsLogin] = useState(false)
+  const [selected, setSelected] = useState<Wine | null>(null)
+  const [editing, setEditing] = useState<Wine | null>(null)
+  const [tasteWineId, setTasteWineId] = useState('')
+
+  const reload = async () => {
+    try { setState(await store.load()); setNeedsLogin(false); setError('') }
+    catch (e) { if (!isDemoMode) setNeedsLogin(true); setError(e instanceof Error ? e.message : 'Errore di caricamento') }
+  }
+  useEffect(() => { void reload() }, [])
+
+  if (needsLogin) return <Login onDone={reload} />
+  if (!state) return <div className="splash"><h1>Cantinero</h1><p>{error || 'Apro la cantina…'}</p></div>
+
+  const s = stats(state.wines)
+  const saveWine = async (w: Wine) => {
+    const saved = await store.saveWine(w)
+    setState((st) => st && ({ ...st, wines: st.wines.some((x) => x.id === w.id) ? st.wines.map((x) => x.id === w.id ? saved : x) : [...st.wines, saved] }))
+    setEditing(null); setSelected(saved)
+  }
+  const adjust = async (w: Wine, delta: number) => saveWine({ ...w, quantity: Math.max(0, w.quantity + delta) })
+
+  return (
+    <div className="app">
+      <header>
+        <div>
+          <h1>Cantinero</h1>
+          <p>{s.bottles} bottiglie · {s.references} referenze · valore {eur(s.totalValueCents)} su {s.valuedBottles} valutate</p>
+        </div>
+        <button className="primary" onClick={() => setEditing(blankWine())}>+ Bottiglia</button>
+      </header>
+      {isDemoMode && <p className="banner">Modalità demo locale: i dati restano su questo dispositivo. Collega Supabase per sincronizzarli (vedi README).</p>}
+      {error && <p className="banner error">{error}</p>}
+
+      <main>
+        {tab === 'oggi' && <Oggi state={state} onOpen={setSelected} onTaste={(w) => { setTasteWineId(w.id); setTab('degusta') }} />}
+        {tab === 'cantina' && <Cantina wines={state.wines} tastings={state.tastings} onOpen={setSelected} />}
+        {tab === 'degusta' && (
+          <Degusta wines={state.wines} tastings={state.tastings} initialWineId={tasteWineId} onSave={async (t, wine) => {
+            await store.saveTasting(t)
+            if (wine) await adjust(wine, -1)
+            setState((st) => st && ({ ...st, tastings: [t, ...st.tastings] }))
+          }} />
+        )}
+        {tab === 'abbinamenti' && <Abbinamenti wines={state.wines} onOpen={setSelected} />}
+        {tab === 'altro' && (
+          <Altro state={state} onWish={async (w) => { await store.saveWish(w); setState((st) => st && ({ ...st, wishlist: [w, ...st.wishlist] })) }}
+            onDeleteWish={async (id) => { await store.deleteWish(id); setState((st) => st && ({ ...st, wishlist: st.wishlist.filter((x) => x.id !== id) })) }} />
+        )}
+      </main>
+
+      <nav className="tabbar">
+        {TABS.map((t) => (
+          <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)}>
+            <span aria-hidden>{t.icon}</span>{t.label}
+          </button>
+        ))}
+      </nav>
+
+      {selected && !editing && (
+        <WineDetail wine={selected} tastings={state.tastings} onClose={() => setSelected(null)} onEdit={() => setEditing(selected)}
+          onAdjust={(d) => adjust(selected, d)}
+          onTaste={() => { setTasteWineId(selected.id); setSelected(null); setTab('degusta') }}
+          onDelete={async () => { await store.deleteWine(selected.id); setState((st) => st && ({ ...st, wines: st.wines.filter((x) => x.id !== selected.id) })); setSelected(null) }} />
+      )}
+      {editing && <WineForm wine={editing} onClose={() => setEditing(null)} onSave={saveWine} />}
+    </div>
+  )
+}
+
+function blankWine(): Wine {
+  return { id: uid(), name: '', producer: '', vintage: null, type: 'rosso', region: '', denomination: '', grapes: '', quantity: 1, formatMl: 750, purchasePriceCents: null, estimatedValueCents: null, drinkFrom: null, drinkTo: null, location: '', pairings: '', notes: '', valueCheckedAt: null, valueSource: '' }
+}
+
+function Oggi({ state, onOpen, onTaste }: { state: CellarState; onOpen: (w: Wine) => void; onTaste: (w: Wine) => void }) {
+  const ordered = openNowOrder(state.wines)
+  const groups = STATE_ORDER.map((st) => ({ st, wines: ordered.filter((w) => maturityState(w) === st) })).filter((g) => g.wines.length)
+  const counts = STATE_ORDER.map((st) => ({ st, n: state.wines.filter((w) => w.quantity > 0 && maturityState(w) === st).reduce((a, w) => a + w.quantity, 0) })).filter((c) => c.n)
+  const total = counts.reduce((a, c) => a + c.n, 0) || 1
+  const hero = ordered[0]
+  return (
+    <section>
+      <h2>Stato evolutivo della cantina</h2>
+      <div className="maturity-bar" role="img" aria-label={counts.map((c) => `${MATURITY_META[c.st].label} ${c.n}`).join(', ')}>
+        {counts.map((c) => <span key={c.st} style={{ width: `${(c.n / total) * 100}%`, background: MATURITY_META[c.st].color }} title={`${MATURITY_META[c.st].label}: ${c.n} bottiglie`} />)}
+      </div>
+      <p className="legend">{counts.map((c) => <span key={c.st}><i style={{ background: MATURITY_META[c.st].color }} />{MATURITY_META[c.st].icon} {MATURITY_META[c.st].label} {c.n}</span>)}</p>
+
+      {hero && (
+        <div className="hero">
+          <p className="hero-kicker">🍷 Il sommelier consiglia stasera</p>
+          <h3>{hero.name}{hero.vintage ? ` ${hero.vintage}` : ''}</h3>
+          <p><MaturityBadge wine={hero} big /> <span className="muted">{MATURITY_META[maturityState(hero)].advice}</span></p>
+          <p className="muted">Servizio: {servingAdvice(hero).temp} · decantazione {servingAdvice(hero).decant.toLowerCase()} · {servingAdvice(hero).glass.toLowerCase()}</p>
+          <div className="row">
+            <button className="primary" onClick={() => onTaste(hero)}>Degustala ora</button>
+            <button onClick={() => onOpen(hero)}>Scheda</button>
+          </div>
+        </div>
+      )}
+
+      <h2>Da aprire ora, per urgenza</h2>
+      {groups.filter((g) => ['oltre', 'declino', 'matura', 'apogeo', 'pronta'].includes(g.st)).map((g) => (
+        <div key={g.st}>
+          <h3 className="group-title" style={{ color: MATURITY_META[g.st].color }}>{MATURITY_META[g.st].icon} {MATURITY_META[g.st].label} <small className="muted">— {MATURITY_META[g.st].ais}</small></h3>
+          {g.wines.map((w) => <WineCard key={w.id} wine={w} tastings={state.tastings} onOpen={onOpen} />)}
+        </div>
+      ))}
+      {groups.filter((g) => ['affinamento', 'giovane', 'ignota'].includes(g.st)).map((g) => (
+        <div key={g.st}>
+          <h3 className="group-title" style={{ color: MATURITY_META[g.st].color }}>{MATURITY_META[g.st].icon} {MATURITY_META[g.st].label} <small className="muted">— {MATURITY_META[g.st].advice}</small></h3>
+          {g.wines.map((w) => <WineCard key={w.id} wine={w} tastings={state.tastings} onOpen={onOpen} />)}
+        </div>
+      ))}
+
+      <h2>Ultime degustazioni</h2>
+      {state.tastings.length === 0
+        ? <p className="muted">Nessuna degustazione salvata. Apri una bottiglia e raccontala in «Degusta».</p>
+        : state.tastings.slice(0, 5).map((t) => <TastingRow key={t.id} t={t} />)}
+    </section>
+  )
+}
+
+function WineCard({ wine, tastings, onOpen }: { wine: Wine; tastings?: Tasting[]; onOpen: (w: Wine) => void }) {
+  const rating = tastings ? personalRating(wine.id, tastings) : null
+  return (
+    <button className="card" onClick={() => onOpen(wine)}>
+      <span className={`dot ${wine.type}`} aria-hidden />
+      <span className="card-main">
+        <strong>{wine.name}{wine.vintage ? ` ${wine.vintage}` : ''}</strong>
+        <small>{[wine.producer, wine.denomination || wine.region, wine.location].filter(Boolean).join(' · ')}</small>
+        <span className="card-badges"><MaturityBadge wine={wine} />{rating != null && <span className="rating">★ {rating.toFixed(1)} tuo voto</span>}</span>
+      </span>
+      <span className="card-side"><strong>×{wine.quantity}</strong><small>{eur(wine.estimatedValueCents)}</small></span>
+    </button>
+  )
+}
+
+function Cantina({ wines, tastings, onOpen }: { wines: Wine[]; tastings: Tasting[]; onOpen: (w: Wine) => void }) {
+  const [q, setQ] = useState('')
+  const [type, setType] = useState('tutti')
+  const [stateFilter, setStateFilter] = useState('tutti')
+  const [sort, setSort] = useState('urgenza')
+  const filtered = useMemo(() => {
+    const list = wines
+      .filter((w) => type === 'tutti' || w.type === type)
+      .filter((w) => stateFilter === 'tutti' || maturityState(w) === stateFilter)
+      .filter((w) => `${w.name} ${w.producer} ${w.region} ${w.denomination} ${w.grapes} ${w.location}`.toLowerCase().includes(q.toLowerCase()))
+    if (sort === 'urgenza') return openNowOrder(list)
+    if (sort === 'valore') return [...list].sort((a, b) => (b.estimatedValueCents ?? -1) - (a.estimatedValueCents ?? -1))
+    if (sort === 'annata') return [...list].sort((a, b) => (a.vintage ?? 9999) - (b.vintage ?? 9999))
+    return [...list].sort((a, b) => a.name.localeCompare(b.name, 'it'))
+  }, [wines, q, type, stateFilter, sort])
+  return (
+    <section>
+      <h2>Cantina</h2>
+      <div className="filters">
+        <input type="search" placeholder="Cerca vino, produttore, regione, posto…" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      <div className="filters wrap">
+        <select value={stateFilter} onChange={(e) => setStateFilter(e.target.value)} aria-label="Stato evolutivo">
+          <option value="tutti">Ogni stato</option>
+          {STATE_ORDER.map((st) => <option key={st} value={st}>{MATURITY_META[st].icon} {MATURITY_META[st].label}</option>)}
+        </select>
+        <select value={type} onChange={(e) => setType(e.target.value)} aria-label="Tipologia">
+          <option value="tutti">Ogni tipologia</option>
+          {Object.entries(TYPE_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+        <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Ordina">
+          <option value="urgenza">Urgenza di apertura</option>
+          <option value="nome">Nome</option>
+          <option value="annata">Annata</option>
+          <option value="valore">Valore</option>
+        </select>
+      </div>
+      <p className="muted">{filtered.length} referenze · {filtered.reduce((n, w) => n + w.quantity, 0)} bottiglie</p>
+      {filtered.map((w) => <WineCard key={w.id} wine={w} tastings={tastings} onOpen={onOpen} />)}
+      {filtered.length === 0 && <p className="muted">Nessun vino corrisponde ai filtri.</p>}
+    </section>
+  )
+}
+
+function MaturityCurve({ wine }: { wine: Wine }) {
+  const pts = maturityCurve(wine)
+  const pos = maturityPosition(wine)
+  if (!pts.length || pos == null) return <p className="muted">Curva di maturazione non stimabile: imposta finestra di consumo e annata.</p>
+  const path = pts.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)},${(100 - p.y).toFixed(1)}`).join(' ')
+  const year = new Date().getFullYear()
+  const yAt = pts.reduce((best, p) => Math.abs(p.x - pos) < Math.abs(best.x - pos) ? p : best, pts[0]).y
+  return (
+    <figure className="curve">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={`Curva di maturazione, oggi ${year}: ${MATURITY_META[maturityState(wine)].label}`}>
+        <path d={`${path} L100,100 L0,100 Z`} className="curve-area" />
+        <path d={path} className="curve-line" />
+        <line x1={pos} y1="0" x2={pos} y2="100" className="curve-now" />
+        <circle cx={pos} cy={100 - yAt} r="2.6" className="curve-dot" />
+      </svg>
+      <figcaption>
+        <span>{wine.vintage ?? ''} vendemmia</span>
+        <span>finestra {wine.drinkFrom}–{wine.drinkTo}</span>
+        <span>oggi {year}</span>
+      </figcaption>
+    </figure>
+  )
+}
+
+function WineDetail({ wine, tastings, onClose, onEdit, onAdjust, onTaste, onDelete }: { wine: Wine; tastings: Tasting[]; onClose: () => void; onEdit: () => void; onAdjust: (d: number) => void; onTaste: () => void; onDelete: () => void }) {
+  const st = maturityState(wine)
+  const meta = MATURITY_META[st]
+  const advice = servingAdvice(wine)
+  const rating = personalRating(wine.id, tastings)
+  const mine = tastings.filter((t) => t.wineId === wine.id)
+  return (
+    <div className="sheet" role="dialog" aria-label={wine.name}>
+      <button className="close" onClick={onClose} aria-label="Chiudi">×</button>
+      <h2>{wine.name}{wine.vintage ? ` ${wine.vintage}` : ''}</h2>
+      <p className="muted">{[wine.producer, wine.denomination, wine.region].filter(Boolean).join(' · ')}</p>
+      <p><MaturityBadge wine={wine} big /> {rating != null && <span className="rating">★ {rating.toFixed(1)} tuo voto ({mine.length} degustazioni)</span>}</p>
+      <p className="ais-note"><strong>{meta.ais}.</strong> {meta.advice}</p>
+      <MaturityCurve wine={wine} />
+      <dl>
+        <div><dt>Tipologia</dt><dd>{TYPE_LABEL[wine.type]} · {wine.formatMl} ml{wine.alcohol ? ` · ${wine.alcohol}% vol` : ''}</dd></div>
+        <div><dt>Vitigni</dt><dd>{wine.grapes || '—'}</dd></div>
+        <div><dt>Posizione</dt><dd>{wine.location || '—'}</dd></div>
+        <div><dt>Valore stimato</dt><dd>{eur(wine.estimatedValueCents)}{wine.valueCheckedAt ? ` (verificato ${wine.valueCheckedAt})` : ''}</dd></div>
+        <div><dt>Prezzo acquisto</dt><dd>{eur(wine.purchasePriceCents)}</dd></div>
+        <div><dt>Abbinamenti</dt><dd>{wine.pairings || '—'}</dd></div>
+      </dl>
+      <h3 className="group-title">🍷 Servizio da sommelier</h3>
+      <dl>
+        <div><dt>Temperatura</dt><dd>{advice.temp}</dd></div>
+        <div><dt>Decantazione</dt><dd>{advice.decant}</dd></div>
+        <div><dt>Calice</dt><dd>{advice.glass}</dd></div>
+        <div><dt>Apertura</dt><dd>{advice.openBefore}</dd></div>
+      </dl>
+      {wine.valueSource && <p className="muted small">Fonte valore: {wine.valueSource}</p>}
+      {wine.notes && <p className="notes">{wine.notes}</p>}
+      {mine.length > 0 && <><h3 className="group-title">Le tue degustazioni</h3>{mine.map((t) => <TastingRow key={t.id} t={t} />)}</>}
+      <div className="row">
+        <span>Bottiglie: <strong>{wine.quantity}</strong></span>
+        <button onClick={() => onAdjust(-1)} disabled={wine.quantity === 0}>−1 aperta</button>
+        <button onClick={() => onAdjust(1)}>+1</button>
+      </div>
+      <div className="row">
+        <button className="primary" onClick={onTaste} disabled={wine.quantity === 0}>🍷 Degusta con il Sommelier</button>
+        <button onClick={onEdit}>Modifica</button>
+        <button className="danger" onClick={() => { if (confirm(`Eliminare ${wine.name}?`)) onDelete() }}>Elimina</button>
+      </div>
+    </div>
+  )
+}
+
+function WineForm({ wine, onClose, onSave }: { wine: Wine; onClose: () => void; onSave: (w: Wine) => Promise<void> }) {
+  const [f, setF] = useState(wine)
+  const set = (k: keyof Wine, v: string) => setF((prev) => ({ ...prev, [k]: v }))
+  const num = (k: keyof Wine, v: string) => setF((prev) => ({ ...prev, [k]: v === '' ? null : Number(v) }))
+  const money = (k: 'purchasePriceCents' | 'estimatedValueCents', v: string) =>
+    setF((prev) => ({ ...prev, [k]: v === '' ? null : Math.round(Number(v.replace(',', '.')) * 100) }))
+  return (
+    <form className="sheet" onSubmit={async (e) => { e.preventDefault(); await onSave(f) }}>
+      <button type="button" className="close" onClick={onClose} aria-label="Chiudi">×</button>
+      <h2>{wine.name ? 'Modifica bottiglia' : 'Nuova bottiglia'}</h2>
+      <label>Nome *<input required value={f.name} onChange={(e) => set('name', e.target.value)} /></label>
+      <label>Produttore<input value={f.producer} onChange={(e) => set('producer', e.target.value)} /></label>
+      <div className="grid2">
+        <label>Annata<input type="number" value={f.vintage ?? ''} onChange={(e) => num('vintage', e.target.value)} /></label>
+        <label>Tipologia<select value={f.type} onChange={(e) => set('type', e.target.value)}>
+          {Object.entries(TYPE_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+        <label>Regione<input value={f.region} onChange={(e) => set('region', e.target.value)} /></label>
+        <label>Denominazione<input value={f.denomination} onChange={(e) => set('denomination', e.target.value)} /></label>
+        <label>Vitigni<input value={f.grapes} onChange={(e) => set('grapes', e.target.value)} /></label>
+        <label>Quantità<input type="number" min="0" value={f.quantity} onChange={(e) => num('quantity', e.target.value)} /></label>
+        <label>Formato ml<input type="number" value={f.formatMl} onChange={(e) => num('formatMl', e.target.value)} /></label>
+        <label>Posizione<input value={f.location} onChange={(e) => set('location', e.target.value)} placeholder="Posto 12" /></label>
+        <label>Prezzo acquisto €<input inputMode="decimal" defaultValue={f.purchasePriceCents != null ? f.purchasePriceCents / 100 : ''} onChange={(e) => money('purchasePriceCents', e.target.value)} /></label>
+        <label>Valore stimato €<input inputMode="decimal" defaultValue={f.estimatedValueCents != null ? f.estimatedValueCents / 100 : ''} onChange={(e) => money('estimatedValueCents', e.target.value)} /></label>
+        <label>Bere da<input type="number" value={f.drinkFrom ?? ''} onChange={(e) => num('drinkFrom', e.target.value)} /></label>
+        <label>Bere entro<input type="number" value={f.drinkTo ?? ''} onChange={(e) => num('drinkTo', e.target.value)} /></label>
+        <label>Apogeo da (facoltativo)<input type="number" value={f.peakFrom ?? ''} onChange={(e) => num('peakFrom', e.target.value)} /></label>
+        <label>Apogeo a (facoltativo)<input type="number" value={f.peakTo ?? ''} onChange={(e) => num('peakTo', e.target.value)} /></label>
+        <label>Temperatura servizio<input value={f.servingTempC ?? ''} onChange={(e) => set('servingTempC', e.target.value)} placeholder="16–18 °C" /></label>
+        <label>Decantazione minuti<input type="number" min="0" value={f.decantMinutes ?? ''} onChange={(e) => num('decantMinutes', e.target.value)} /></label>
+      </div>
+      {f.drinkFrom && f.drinkTo ? <p><MaturityBadge wine={f} big /> <span className="muted">{MATURITY_META[maturityState(f)].advice}</span></p> : null}
+      <label>Abbinamenti<input value={f.pairings} onChange={(e) => set('pairings', e.target.value)} /></label>
+      <label>Note<textarea value={f.notes} onChange={(e) => set('notes', e.target.value)} rows={3} /></label>
+      <button className="primary big" type="submit">Salva</button>
+    </form>
+  )
+}
+
+/* ---------- Degustazione Sommelier AI ---------- */
+
+const STEPS = ['Preparazione', 'Vista', 'Olfatto', 'Gusto', 'Finale'] as const
+
+function Degusta({ wines, tastings, initialWineId, onSave }: { wines: Wine[]; tastings: Tasting[]; initialWineId: string; onSave: (t: Tasting, wine: Wine | null) => Promise<void> }) {
+  const [wineId, setWineId] = useState(initialWineId)
+  const [step, setStep] = useState(0)
+  const [score, setScore] = useState<number | null>(null)
+  const [sel, setSel] = useState<Record<string, string>>({})
+  const [aromas, setAromas] = useState<string[]>([])
+  const [free, setFree] = useState({ visual: '', nose: '', palate: '', notes: '', occasion: '', food: '' })
+  const [rebuy, setRebuy] = useState<Tasting['rebuy']>('')
+  const [scale, setScale] = useState(true)
+  const [done, setDone] = useState('')
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiNote, setAiNote] = useState('')
+  const [summaryOverride, setSummaryOverride] = useState('')
+  const wine = wines.find((w) => w.id === wineId) ?? null
+  useEffect(() => { if (initialWineId) { setWineId(initialWineId); setStep(0) } }, [initialWineId])
+
+  const pick = (label: string, option: string) =>
+    setSel((s) => ({ ...s, [label]: s[label] === option ? '' : option }))
+  const joinScale = (labels: readonly { label: string }[]) =>
+    labels.map((l) => sel[l.label]).filter(Boolean).join(', ')
+  const draft: Partial<Tasting> = {
+    wineName: wine ? `${wine.name}${wine.vintage ? ` ${wine.vintage}` : ''}` : '',
+    visual: [joinScale(AIS_SCALES.visual), free.visual].filter(Boolean).join(' — '),
+    nose: [joinScale(AIS_SCALES.nose), free.nose].filter(Boolean).join(' — '),
+    palate: [joinScale(AIS_SCALES.palate), free.palate].filter(Boolean).join(' — '),
+    aromas, score, rebuy, food: free.food, occasion: free.occasion, notes: free.notes,
+    balance: sel['Equilibrio'] ?? '', persistence: sel['Persistenza'] ?? '',
+    evolution: wine ? MATURITY_META[maturityState(wine)].ais : '',
+    readiness: wine ? MATURITY_META[maturityState(wine)].label : '',
+  }
+  const localSummary = wine ? sommelierSummary(draft, wine) : ''
+  const summary = summaryOverride || localSummary
+  const feedback = !wine ? 'Scegli una bottiglia: ti guido come in una degustazione AIS, un senso alla volta.'
+    : step === 0 ? `${MATURITY_META[maturityState(wine)].icon} ${MATURITY_META[maturityState(wine)].ais}. ${MATURITY_META[maturityState(wine)].advice}`
+    : step === 1 ? 'Osserva contro luce bianca, calice inclinato: limpidezza, colore, archetti della consistenza.'
+    : step === 2 ? 'Prima a calice fermo, poi roteando: intensità, complessità e famiglie aromatiche.'
+    : step === 3 ? 'Un sorso, aria in bocca: struttura, tannini, freschezza, equilibrio e persistenza in secondi.'
+    : 'Tira le somme: voto, abbinamento, intenzione di riacquisto. La scheda narrativa si compone da sola.'
+
+  const askAi = async () => {
+    if (!wine) return
+    setAiBusy(true); setAiNote('')
+    try {
+      const res = await fetch('/api/sommelier', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ wine, tasting: draft }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && data.summary) { setSummaryOverride(data.summary); setAiNote('Scheda narrativa rifinita dal Sommelier AI.') }
+      else setAiNote('Sommelier AI non configurato su Cloudflare (secret AI_API_KEY): resta la scheda locale, già completa.')
+    } catch { setAiNote('API non raggiungibile in locale/demo: resta la scheda locale, già completa.') }
+    finally { setAiBusy(false) }
+  }
+
+  const scaleGroup = (group: readonly { label: string; options: readonly string[] }[]) => group.map((g) => (
+    <div key={g.label} className="scale-group">
+      <p className="scale-label">{g.label}{sel[g.label] ? <span className="muted"> · {sel[g.label]}</span> : <span className="muted"> · non valutato</span>}</p>
+      <div className="chips">
+        {g.options.map((o) => (
+          <button type="button" key={o} className={sel[g.label] === o ? 'chip on' : 'chip'} onClick={() => pick(g.label, o)}>{o}</button>
+        ))}
+      </div>
+    </div>
+  ))
+
+  return (
+    <section>
+      <h2>🍷 Degustazione con il Sommelier</h2>
+      <div className="sommelier-box" aria-live="polite"><span aria-hidden>🎩</span><p>{feedback}</p></div>
+      <label>Bottiglia
+        <select value={wineId} onChange={(e) => { setWineId(e.target.value); setStep(0); setSummaryOverride('') }}>
+          <option value="">Scegli dalla cantina…</option>
+          {openNowOrder(wines).map((w) => (
+            <option key={w.id} value={w.id}>{MATURITY_META[maturityState(w)].icon} {w.name}{w.vintage ? ` ${w.vintage}` : ''} — {MATURITY_META[maturityState(w)].label} (×{w.quantity})</option>
+          ))}
+        </select>
+      </label>
+
+      {wine && (
+        <>
+          <ol className="steps" aria-label="Passi degustazione">
+            {STEPS.map((label, i) => (
+              <li key={label}><button type="button" className={i === step ? 'step on' : i < step ? 'step done' : 'step'} onClick={() => setStep(i)}>{i + 1}. {label}</button></li>
+            ))}
+          </ol>
+          <div className="progress"><span style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} /></div>
+
+          {step === 0 && (
+            <fieldset><legend>Preparazione e servizio</legend>
+              <p><MaturityBadge wine={wine} big /></p>
+              <MaturityCurve wine={wine} />
+              <dl>
+                <div><dt>Temperatura</dt><dd>{servingAdvice(wine).temp}</dd></div>
+                <div><dt>Decantazione</dt><dd>{servingAdvice(wine).decant}</dd></div>
+                <div><dt>Calice</dt><dd>{servingAdvice(wine).glass}</dd></div>
+                <div><dt>Apertura</dt><dd>{servingAdvice(wine).openBefore}</dd></div>
+                <div><dt>Posizione</dt><dd>{wine.location || '—'}</dd></div>
+                <div><dt>Abbinamenti noti</dt><dd>{wine.pairings || '—'}</dd></div>
+              </dl>
+              <div className="grid2">
+                <label>Occasione<input placeholder="Cena con Albana, domenica…" value={free.occasion} onChange={(e) => setFree({ ...free, occasion: e.target.value })} /></label>
+                <label>Piatto in tavola<input placeholder="Tagliata, arrosticini…" value={free.food} onChange={(e) => setFree({ ...free, food: e.target.value })} /></label>
+              </div>
+            </fieldset>
+          )}
+          {step === 1 && (
+            <fieldset><legend>Esame visivo</legend>
+              {scaleGroup(AIS_SCALES.visual)}
+              <input placeholder="Note libere vista (facoltativo)" value={free.visual} onChange={(e) => setFree({ ...free, visual: e.target.value })} />
+            </fieldset>
+          )}
+          {step === 2 && (
+            <fieldset><legend>Esame olfattivo — ruota degli aromi</legend>
+              {scaleGroup(AIS_SCALES.nose)}
+              {AROMA_FAMILIES.map((fam) => (
+                <div key={fam.family} className="scale-group">
+                  <p className="scale-label">{fam.icon} {fam.family}</p>
+                  <div className="chips">
+                    {fam.aromas.map((a) => (
+                      <button type="button" key={a} className={aromas.includes(a) ? 'chip on' : 'chip'}
+                        onClick={() => setAromas((xs) => xs.includes(a) ? xs.filter((x) => x !== a) : [...xs, a])}>{a}</button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              <input placeholder="Note libere olfatto (facoltativo)" value={free.nose} onChange={(e) => setFree({ ...free, nose: e.target.value })} />
+            </fieldset>
+          )}
+          {step === 3 && (
+            <fieldset><legend>Esame gusto-olfattivo</legend>
+              {scaleGroup(AIS_SCALES.palate)}
+              <input placeholder="Note libere gusto (facoltativo)" value={free.palate} onChange={(e) => setFree({ ...free, palate: e.target.value })} />
+            </fieldset>
+          )}
+          {step === 4 && (
+            <fieldset><legend>Finale: giudizio e scheda narrativa</legend>
+              <div className="stars">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button type="button" key={n} aria-label={`${n} stelle`} className={score != null && n <= score ? 'on' : ''} onClick={() => setScore(score === n ? null : n)}>★</button>
+                ))}
+                <span className="muted">{score ? `${score}/5` : 'non valutato'}</span>
+              </div>
+              <p className="scale-label">Lo ricompreresti?</p>
+              <div className="chips">
+                {([['si', 'Sì, ricompra'], ['forse', 'Forse'], ['no', 'No']] as const).map(([v, l]) => (
+                  <button type="button" key={v} className={rebuy === v ? 'chip on' : 'chip'} onClick={() => setRebuy(rebuy === v ? '' : v)}>{l}</button>
+                ))}
+              </div>
+              <label>Conclusioni libere<textarea rows={2} value={free.notes} onChange={(e) => setFree({ ...free, notes: e.target.value })} /></label>
+              <div className="summary-box">
+                <p className="hero-kicker">📜 Scheda del sommelier</p>
+                <p>{summary}</p>
+                <button type="button" disabled={aiBusy} onClick={askAi}>{aiBusy ? 'Il Sommelier AI sta scrivendo…' : '✨ Rifinisci con Sommelier AI'}</button>
+                {aiNote && <p className="muted small">{aiNote}</p>}
+              </div>
+              <label className="check"><input type="checkbox" checked={scale} onChange={(e) => setScale(e.target.checked)} /> Scala una bottiglia dalla cantina</label>
+            </fieldset>
+          )}
+
+          <div className="row nav-row">
+            <button type="button" disabled={step === 0} onClick={() => setStep(step - 1)}>← Indietro</button>
+            {step < STEPS.length - 1
+              ? <button type="button" className="primary" onClick={() => setStep(step + 1)}>Avanti: {STEPS[step + 1]} →</button>
+              : (
+                <button type="button" className="primary" onClick={async () => {
+                  await onSave({
+                    id: uid(), wineId: wine.id, wineName: draft.wineName!, date: new Date().toISOString().slice(0, 10),
+                    score, visual: draft.visual ?? '', nose: draft.nose ?? '', palate: draft.palate ?? '', notes: free.notes,
+                    occasion: free.occasion, food: free.food, aromas, evolution: draft.evolution, readiness: draft.readiness,
+                    balance: draft.balance, persistence: draft.persistence, summary, rebuy,
+                    servingTempC: servingAdvice(wine).temp,
+                  }, scale ? wine : null)
+                  setDone(`Degustazione di ${wine.name} salvata nello storico.`); setWineId(''); setStep(0); setScore(null)
+                  setSel({}); setAromas([]); setRebuy(''); setSummaryOverride('')
+                  setFree({ visual: '', nose: '', palate: '', notes: '', occasion: '', food: '' })
+                }}>Salva degustazione</button>
+              )}
+          </div>
+        </>
+      )}
+      {done && <p className="banner">{done}</p>}
+      <h2>Storico degustazioni</h2>
+      {tastings.length === 0 ? <p className="muted">Ancora nessuna degustazione.</p> : tastings.map((t) => <TastingRow key={t.id} t={t} />)}
+    </section>
+  )
+}
+
+function TastingRow({ t }: { t: Tasting }) {
+  return (
+    <div className="card static">
+      <span className="card-main">
+        <strong>{t.wineName}</strong>
+        <small>{t.date}{t.score ? ` · ${'★'.repeat(t.score)}` : ''}{t.readiness ? ` · ${t.readiness}` : ''}{t.occasion ? ` · ${t.occasion}` : ''}{t.food ? ` · con ${t.food}` : ''}{t.rebuy === 'si' ? ' · da ricomprare' : ''}</small>
+        {t.aromas?.length ? <small>👃 {t.aromas.join(', ')}</small> : null}
+        {t.summary ? <small className="summary-text">{t.summary}</small>
+          : [t.visual, t.nose, t.palate, t.notes].filter(Boolean).map((x, i) => <small key={i}>{x}</small>)}
+      </span>
+    </div>
+  )
+}
+
+function Abbinamenti({ wines, onOpen }: { wines: Wine[]; onOpen: (w: Wine) => void }) {
+  const [dish, setDish] = useState('')
+  const results = useMemo(() => (dish.trim() ? pairingsFor(dish, wines) : []), [dish, wines])
+  const ideas = ['Tagliata di manzo', 'Arrosticini', 'Sushi', 'Pasta al ragù', 'Formaggi stagionati', 'Aperitivo con salumi', 'Torta al cioccolato']
+  return (
+    <section>
+      <h2>Cosa apro con…</h2>
+      <input type="search" placeholder="Es. tagliata di manzo, sushi, pasta al ragù" value={dish} onChange={(e) => setDish(e.target.value)} />
+      <div className="chips" style={{ marginTop: 10 }}>
+        {ideas.map((i) => <button key={i} type="button" className={dish === i ? 'chip on' : 'chip'} onClick={() => setDish(i)}>{i}</button>)}
+      </div>
+      {dish.trim() && results.length === 0 && <p className="muted">Nessun abbinamento convincente in cantina per questo piatto.</p>}
+      {results.map(({ wine, why }, i) => (
+        <div key={wine.id}>
+          <WineCard wine={wine} onOpen={onOpen} />
+          <p className="why">{i === 0 ? '⭐ Prima scelta del sommelier: ' : ''}{why} · servizio {servingAdvice(wine).temp}, decantazione {servingAdvice(wine).decant.toLowerCase()}</p>
+        </div>
+      ))}
+    </section>
+  )
+}
+
+function Altro({ state, onWish, onDeleteWish }: { state: CellarState; onWish: (w: Wish) => Promise<void>; onDeleteWish: (id: string) => Promise<void> }) {
+  const s = stats(state.wines)
+  const profile = tasteProfile(state.tastings, state.wines)
+  const by = (key: (w: Wine) => string) => {
+    const m = new Map<string, number>()
+    for (const w of state.wines) if (w.quantity > 0) m.set(key(w), (m.get(key(w)) ?? 0) + w.quantity)
+    return [...m.entries()].sort((a, b) => b[1] - a[1])
+  }
+  const [wish, setWish] = useState('')
+  const bars = (rows: { name: string; count: number }[]) => {
+    const max = Math.max(1, ...rows.map((r) => r.count))
+    return rows.map((r) => (
+      <div className="bar-row" key={r.name}><span>{r.name}</span><div className="bar"><span style={{ width: `${(r.count / max) * 100}%` }} /></div><strong>{r.count}</strong></div>
+    ))
+  }
+  return (
+    <section>
+      <h2>Statistiche</h2>
+      <div className="statgrid">
+        <div><strong>{s.bottles}</strong><small>bottiglie</small></div>
+        <div><strong>{s.references}</strong><small>referenze</small></div>
+        <div><strong>{eur(s.totalValueCents)}</strong><small>valore su {s.valuedBottles} valutate</small></div>
+        <div><strong>{eur(s.investedCents)}</strong><small>investito noto su {s.investedBottles}</small></div>
+        <div><strong>{profile.avgScore ? profile.avgScore.toFixed(1) : '—'}</strong><small>voto medio tuo</small></div>
+        <div><strong>{state.tastings.length}</strong><small>degustazioni</small></div>
+      </div>
+      <h3 className="group-title">Per stato evolutivo</h3>
+      {bars(STATE_ORDER.map((st) => ({ name: `${MATURITY_META[st].icon} ${MATURITY_META[st].label}`, count: state.wines.filter((w) => w.quantity > 0 && maturityState(w) === st).reduce((a, w) => a + w.quantity, 0) })).filter((r) => r.count))}
+      <h3 className="group-title">Per tipologia</h3>
+      {bars(by((w) => TYPE_LABEL[w.type]).map(([name, count]) => ({ name, count })))}
+      <h3 className="group-title">Per regione</h3>
+      {bars(by((w) => w.region || '—').slice(0, 8).map(([name, count]) => ({ name, count })))}
+
+      <h2>👅 Il tuo profilo di gusto</h2>
+      <p className="ais-note">{profile.insight}</p>
+      {profile.topAromas.length > 0 && <><h3 className="group-title">Aromi che riconosci più spesso</h3>{bars(profile.topAromas)}</>}
+      {profile.topTypes.length > 0 && <p className="muted">{profile.topTypes.map((t) => `${TYPE_LABEL[t.name as Wine['type']] ?? t.name}: ${t.count} degustazioni${t.avg ? `, voto medio ${t.avg.toFixed(1)}` : ''}`).join(' · ')}</p>}
+      {profile.rebuyRate != null && <p className="muted">Ricomprare: sì nel {Math.round(profile.rebuyRate * 100)}% delle degustazioni valutate.</p>}
+
+      <h2>Wishlist</h2>
+      <form className="row" onSubmit={async (e) => { e.preventDefault(); if (wish.trim()) { await onWish({ id: uid(), name: wish.trim(), producer: '', vintage: null, notes: '' }); setWish('') } }}>
+        <input placeholder="Vino desiderato" value={wish} onChange={(e) => setWish(e.target.value)} />
+        <button className="primary" type="submit">Aggiungi</button>
+      </form>
+      {state.wishlist.map((w) => (
+        <div className="card static" key={w.id}>
+          <span className="card-main"><strong>{w.name}</strong>{w.notes && <small>{w.notes}</small>}</span>
+          <button onClick={() => onDeleteWish(w.id)}>Rimuovi</button>
+        </div>
+      ))}
+
+      <h2>Dati</h2>
+      <p className="muted">{isDemoMode
+        ? 'Modalità demo: dati salvati solo su questo dispositivo. Collega Supabase (README) per account, sincronizzazione e ospiti.'
+        : `Collegato a Supabase${store.userEmail ? ` come ${store.userEmail}` : ''}.`}</p>
+      {!isDemoMode && <button onClick={async () => { await store.signOut(); location.reload() }}>Esci</button>}
+      <button onClick={() => {
+        const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' })
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'cantinero-export.json'; a.click()
+      }}>Esporta JSON</button>
+    </section>
+  )
+}
+
+function Login({ onDone }: { onDone: () => Promise<void> }) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true); setError('')
+    try { await fn(); await onDone() } catch (e) { setError(e instanceof Error ? e.message : 'Errore') } finally { setBusy(false) }
+  }
+  return (
+    <div className="splash login">
+      <h1>Cantinero</h1>
+      <p>Accedi alla tua cantina.</p>
+      <label>Email<input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+      <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+      {error && <p className="banner error">{error}</p>}
+      <button className="primary big" disabled={busy} onClick={() => run(() => store.signIn(email, password))}>Accedi</button>
+      <button disabled={busy} onClick={() => run(() => store.signUp(email, password))}>Crea account</button>
+    </div>
+  )
+}
