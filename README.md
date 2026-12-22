@@ -146,3 +146,24 @@ che chiama `POST /api/sommelier` sul Worker Cloudflare. Per attivarlo imposta in
 Cloudflare → Settings → Variables and Secrets il **Secret** `AI_API_KEY` (e se vuoi
 `AI_BASE_URL`/`AI_MODEL` per un provider OpenAI-compatibile). Senza secret l'API
 risponde 501 e resta la scheda locale completa: nessuna chiave nel client o nel repo.
+
+## Foto bottiglie: ricerca web e scontornamento
+
+Dalla scheda bottiglia, **«Trova foto»** (o «Cambia foto») cerca immagini sul web
+tramite il Worker (`GET /api/bottle-photo?q=…`, DuckDuckGo Images con fallback
+Bing, nessuna chiave richiesta) e mostra i candidati con titolo e fonte: la foto
+corretta la sceglie sempre l'utente, nulla viene salvato in automatico. La foto
+scelta viene scaricata tramite proxy Worker (`/api/bottle-photo/image`, solo https
+pubblici, max 8 MB) e **scontornata nel browser** con flood-fill dai bordi
+(tolleranza regolabile, anteprima prima/dopo su scacchiera, crop al contenuto);
+in alternativa si può salvare l'originale. Il PNG va nel bucket privato Supabase
+Storage `labels` (`<owner_id>/<wine_id>.png`), `wines.label_path` viene aggiornato
+e la foto si legge con signed URL; in demo mode resta come dataURL locale.
+
+Limiti onesti: le fonti immagini gratuite possono cambiare formato o bloccare le
+richieste (in quel caso l'errore è esplicito e si riprova); lo scontornamento è
+pensato per sfondi chiari/quasi uniformi tipici delle foto prodotto — su sfondi
+complessi o bottiglie scure su sfondo scuro può lasciare aloni o mangiare bordi,
+per questo ci sono tolleranza e salvataggio originale. Verificare i diritti
+d'uso delle immagini trovate: per uso personale in cantina è in genere tollerato,
+non ripubblicarle.

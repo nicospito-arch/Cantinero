@@ -1,0 +1,82 @@
+export interface PhotoCandidate { url: string; thumbnail: string; source: string; title: string }
+
+const PRIVATE_HOST = /^(localhost|.*\.local|.*\.internal)$/i
+function isPrivateIp(host: string): boolean {
+  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (m) {
+    const [a, b] = [Number(m[1]), Number(m[2])]
+    return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) || (a === 169 && b === 254) || a >= 224
+  }
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '')
+  return h === '::1' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')
+}
+/** Solo https pubblici: niente localhost, IP privati o credenziali in URL. */
+export function validateImageUrl(raw: string): URL | null {
+  try {
+    const u = new URL(raw)
+    if (u.protocol !== 'https:' || u.username || u.password) return null
+    if (PRIVATE_HOST.test(u.hostname) || isPrivateIp(u.hostname)) return null
+    if (!u.hostname.includes('.')) return null
+    return u
+  } catch { return null }
+}
+
+/**
+ * Scontorno per flood-fill dai bordi: rimuove lo sfondo connesso ai bordi
+ * con colore vicino a quello dei bordi (chiaro o quasi uniforme).
+ * Modifica `data` in loco; ritorna quanti pixel sono diventati trasparenti.
+ */
+export function removeBackgroundPixels(data: Uint8ClampedArray, width: number, height: number, tolerance: number): number {
+  if (width < 2 || height < 2) return 0
+  // Colore di riferimento: media dei 4 angoli (robusta se un angolo è sporco).
+  const corners = [0, width - 1, (height - 1) * width, height * width - 1]
+  const ref = [0, 0, 0]
+  for (const c of corners) for (let k = 0; k < 3; k++) ref[k] += data[c * 4 + k] / 4
+  const tol = Math.max(4, tolerance) * 2.55
+  const dist = (i: number) => Math.hypot(data[i * 4] - ref[0], data[i * 4 + 1] - ref[1], data[i * 4 + 2] - ref[2])
+  const seen = new Uint8Array(width * height)
+  const queue: number[] = []
+  const push = (i: number) => { if (!seen[i] && dist(i) <= tol) { seen[i] = 1; queue.push(i) } }
+  for (let x = 0; x < width; x++) { push(x); push((height - 1) * width + x) }
+  for (let y = 0; y < height; y++) { push(y * width); push(y * width + width - 1) }
+  let removed = 0
+  while (queue.length) {
+    const i = queue.pop()!
+    data[i * 4 + 3] = 0; removed++
+    const x = i % width, y = (i / width) | 0
+    if (x > 0) push(i - 1)
+    if (x < width - 1) push(i + 1)
+    if (y > 0) push(i - width)
+    if (y < height - 1) push(i + width)
+  }
+  // Rifinitura: alpha parziale sui pixel di bordo vicini al colore sfondo.
+  for (let i = 0; i < width * height; i++) {
+    if (data[i * 4 + 3] === 0) continue
+    const x = i % width, y = (i / width) | 0
+    const nearCut = (x > 0 && data[(i - 1) * 4 + 3] === 0) || (x < width - 1 && data[(i + 1) * 4 + 3] === 0) ||
+      (y > 0 && data[(i - width) * 4 + 3] === 0) || (y < height - 1 && data[(i + width) * 4 + 3] === 0)
+    if (nearCut) {
+      const d = dist(i)
+      if (d < tol * 1.8) data[i * 4 + 3] = Math.round(255 * Math.min(1, Math.max(0.15, (d - tol) / (tol * 0.8))))
+    }
+  }
+  return removed
+}
+
+/** Bounding box del contenuto non trasparente, con margine. Null se tutto trasparente. */
+export function contentBounds(data: Uint8ClampedArray, width: number, height: number, pad = 4) {
+  let minX = width, minY = height, maxX = -1, maxY = -1
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    if (data[(y * width + x) * 4 + 3] > 12) {
+      if (x < minX) minX = x; if (x > maxX) maxX = x
+      if (y < minY) minY = y; if (y > maxY) maxY = y
+    }
+  }
+  if (maxX < 0) return null
+  return {
+    x: Math.max(0, minX - pad), y: Math.max(0, minY - pad),
+    width: Math.min(width, maxX + pad + 1) - Math.max(0, minX - pad),
+    height: Math.min(height, maxY + pad + 1) - Math.max(0, minY - pad),
+  }
+}

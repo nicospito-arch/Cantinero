@@ -9,6 +9,7 @@ import { store, uid } from './lib/store'
 import { isDemoMode } from './lib/supabase'
 import { phaseAfterLoad, type AppPhase } from './lib/auth-state'
 import type { CellarState, Tasting, Wine, Wish } from './lib/types'
+import { PhotoFinder } from './PhotoFinder'
 
 type Tab = 'oggi' | 'cantina' | 'degusta' | 'abbinamenti' | 'altro'
 const TABS: { id: Tab; label: string; icon: string }[] = [
@@ -40,6 +41,7 @@ export default function App() {
   const [selected, setSelected] = useState<Wine | null>(null)
   const [editing, setEditing] = useState<Wine | null>(null)
   const [tasteWineId, setTasteWineId] = useState('')
+  const [photoWine, setPhotoWine] = useState<Wine | null>(null)
 
   const loadingRef = useRef(false)
   const reload = useCallback(async () => {
@@ -135,8 +137,12 @@ export default function App() {
         <WineDetail wine={selected} tastings={state.tastings} onClose={() => setSelected(null)} onEdit={() => setEditing(selected)}
           onAdjust={(d) => adjust(selected, d)}
           onTaste={() => { setTasteWineId(selected.id); setSelected(null); setTab('degusta') }}
+          onPhoto={() => setPhotoWine(selected)}
           onDelete={async () => { await store.deleteWine(selected.id); setState((st) => st && ({ ...st, wines: st.wines.filter((x) => x.id !== selected.id) })); setSelected(null) }} />
       )}
+      {photoWine && <PhotoFinder wine={photoWine} onClose={() => setPhotoWine(null)} onSaved={(w) => {
+        setState((st) => st && ({ ...st, wines: st.wines.map((x) => x.id === w.id ? w : x) })); setSelected(w)
+      }} />}
       {editing && <WineForm wine={editing} onClose={() => setEditing(null)} onSave={saveWine} />}
     </div>
   )
@@ -199,7 +205,7 @@ function WineCard({ wine, tastings, onOpen }: { wine: Wine; tastings?: Tasting[]
   const rating = tastings ? personalRating(wine.id, tastings) : null
   return (
     <button className="card" onClick={() => onOpen(wine)}>
-      <span className={`dot ${wine.type}`} aria-hidden />
+      {wine.photoUrl ? <img className="card-photo" src={wine.photoUrl} alt="" /> : <span className={`dot ${wine.type}`} aria-hidden />}
       <span className="card-main">
         <strong>{wine.name}{wine.vintage ? ` ${wine.vintage}` : ''}</strong>
         <small>{[wine.producer, wine.denomination || wine.region, wine.location].filter(Boolean).join(' · ')}</small>
@@ -278,7 +284,7 @@ function MaturityCurve({ wine }: { wine: Wine }) {
   )
 }
 
-function WineDetail({ wine, tastings, onClose, onEdit, onAdjust, onTaste, onDelete }: { wine: Wine; tastings: Tasting[]; onClose: () => void; onEdit: () => void; onAdjust: (d: number) => void; onTaste: () => void; onDelete: () => void }) {
+function WineDetail({ wine, tastings, onClose, onEdit, onAdjust, onTaste, onDelete, onPhoto }: { wine: Wine; tastings: Tasting[]; onClose: () => void; onEdit: () => void; onAdjust: (d: number) => void; onTaste: () => void; onDelete: () => void; onPhoto: () => void }) {
   const st = maturityState(wine)
   const meta = MATURITY_META[st]
   const advice = servingAdvice(wine)
@@ -291,6 +297,8 @@ function WineDetail({ wine, tastings, onClose, onEdit, onAdjust, onTaste, onDele
       <p className="muted">{[wine.producer, wine.denomination, wine.region].filter(Boolean).join(' · ')}</p>
       <p><MaturityBadge wine={wine} big /> {rating != null && <span className="rating">★ {rating.toFixed(1)} tuo voto ({mine.length} degustazioni)</span>}</p>
       <p className="ais-note"><strong>{meta.ais}.</strong> {meta.advice}</p>
+      {wine.photoUrl && <div className="detail-photo checker"><img src={wine.photoUrl} alt={`Bottiglia ${wine.name}`} /></div>}
+      <div className="row"><button onClick={onPhoto}>📸 {wine.photoUrl ? 'Cambia foto' : 'Trova foto'}</button></div>
       <MaturityCurve wine={wine} />
       <dl>
         <div><dt>Tipologia</dt><dd>{TYPE_LABEL[wine.type]} · {wine.formatMl} ml{wine.alcohol ? ` · ${wine.alcohol}% vol` : ''}</dd></div>

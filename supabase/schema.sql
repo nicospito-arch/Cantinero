@@ -178,3 +178,11 @@ alter table public.tastings add column if not exists summary text not null defau
 alter table public.tastings add column if not exists rebuy text not null default '' check (rebuy in ('', 'si', 'forse', 'no'));
 alter table public.tastings add column if not exists serving_temp_c text not null default '';
 alter table public.tastings add column if not exists decant_minutes int check (decant_minutes between 0 and 1440);
+
+-- Foto bottiglie scontornate: upsert richiede anche update; permessi tabelle.
+drop policy if exists labels_update on storage.objects;
+create policy labels_update on storage.objects for update
+  using (bucket_id = 'labels' and public.can_edit_cellar((storage.foldername(name))[1]::uuid))
+  with check (bucket_id = 'labels' and public.can_edit_cellar((storage.foldername(name))[1]::uuid));
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.profiles, public.cellar_guests, public.wines, public.tastings, public.wishlist to authenticated;
