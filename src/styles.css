@@ -133,3 +133,6 @@ button.google { background: #fff; border-color: #dadce0; color: #3c4043; font-we
 .photo-compare img { max-width:100%; max-height:320px; object-fit:contain; }
 .photo-compare figcaption { color:var(--muted); margin-top:6px; }
 input[type=range] { accent-color:var(--accent); }
+.cellar-switch{display:flex;align-items:center;gap:10px;margin:10px 0;font-weight:600}
+.cellar-switch select{flex:1}
+.row.wrap{flex-wrap:wrap}

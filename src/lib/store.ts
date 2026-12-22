@@ -2,6 +2,7 @@ import { supabase } from './supabase'
 import { AuthRequiredError } from './auth-state'
 import { SEED_WINES } from './seed'
 import type { CellarState, Tasting, Wine, Wish } from './types'
+import { cellarLabel, normalizeEmail, type CellarAccess, type CellarRole, type Collaborator, type GuestRole, type PendingInvite } from './collaborators'
 
 const LS_KEY = 'cantinero-state-v1'
 
@@ -45,6 +46,17 @@ const wineToRow = (w: Wine, ownerId: string) => ({
 export interface Store {
   mode: 'demo' | 'supabase'
   userEmail: string | null
+  /** Cantine accessibili (propria + condivise) e quella attiva. */
+  cellars: CellarAccess[]
+  activeRole: CellarRole
+  activeCellarId: string | null
+  setActiveCellar(ownerId: string): void
+  collaborators(): Promise<{ collaborators: Collaborator[]; invites: PendingInvite[] }>
+  inviteCollaborator(email: string, role: GuestRole): Promise<void>
+  setCollaboratorRole(guestId: string, role: GuestRole): Promise<void>
+  removeCollaborator(guestId: string): Promise<void>
+  setInviteRole(id: string, role: GuestRole): Promise<void>
+  revokeInvite(id: string): Promise<void>
   load(): Promise<CellarState>
   saveWine(w: Wine): Promise<Wine>
   deleteWine(id: string): Promise<void>
@@ -65,6 +77,16 @@ export interface Store {
 class DemoStore implements Store {
   mode = 'demo' as const
   userEmail = null
+  cellars: CellarAccess[] = [{ ownerId: 'demo', role: 'owner', label: 'Mia cantina' }]
+  activeRole: CellarRole = 'owner'
+  activeCellarId: string | null = 'demo'
+  setActiveCellar() { /* demo: una sola cantina */ }
+  async collaborators() { return { collaborators: [], invites: [] } }
+  async inviteCollaborator(): Promise<void> { throw new Error('Modalità demo: collega Supabase per invitare collaboratori.') }
+  async setCollaboratorRole(): Promise<void> { throw new Error('Modalità demo.') }
+  async removeCollaborator(): Promise<void> { throw new Error('Modalità demo.') }
+  async setInviteRole(): Promise<void> { throw new Error('Modalità demo.') }
+  async revokeInvite(): Promise<void> { throw new Error('Modalità demo.') }
   private state = demoState()
   async load() { return this.state }
   private commit() { saveDemo(this.state); return this.state }
@@ -94,7 +116,16 @@ class DemoStore implements Store {
 class SupabaseStore implements Store {
   mode = 'supabase' as const
   userEmail: string | null = null
+  cellars: CellarAccess[] = []
+  activeRole: CellarRole = 'owner'
+  activeCellarId: string | null = null
   private userId: string | null = null
+  private activeOwnerId: string | null = null
+  setActiveCellar(ownerId: string) {
+    const c = this.cellars.find((x) => x.ownerId === ownerId)
+    if (c) { this.activeOwnerId = c.ownerId; this.activeCellarId = c.ownerId; this.activeRole = c.role }
+  }
+  private ownerId(userId: string) { return this.activeOwnerId ?? userId }
 
   async hasSession() {
     const { data } = await supabase!.auth.getSession()
@@ -114,12 +145,94 @@ class SupabaseStore implements Store {
     return data.user
   }
 
+  private async refreshCellars(userId: string) {
+    // Inviti ricevuti per email diventano collaborazioni al primo accesso.
+    // Se la migrazione inviti non è ancora eseguita, non bloccare l'app.
+    const claim = await supabase!.rpc('claim_cellar_invites')
+    if (claim.error && !/claim_cellar_invites|function/i.test(claim.error.message)) throw claim.error
+    const { data: guests, error } = await supabase!.from('cellar_guests')
+      .select('owner_id, role').eq('guest_id', userId)
+    if (error) throw error
+    const shared = (guests ?? []) as { owner_id: string; role: GuestRole }[]
+    const profiles = new Map<string, { display_name: string; email: string }>()
+    if (shared.length) {
+      const { data } = await supabase!.from('profiles')
+        .select('id, display_name, email').in('id', shared.map((g) => g.owner_id))
+      for (const r of (data ?? []) as any[]) profiles.set(r.id, r)
+    }
+    this.cellars = [
+      { ownerId: userId, role: 'owner' as const, label: cellarLabel('owner', '', '') },
+      ...shared.map((g) => ({
+        ownerId: g.owner_id, role: g.role,
+        label: cellarLabel(g.role, profiles.get(g.owner_id)?.display_name ?? '', profiles.get(g.owner_id)?.email ?? ''),
+      })),
+    ]
+    if (!this.cellars.some((c) => c.ownerId === this.activeOwnerId)) this.setActiveCellar(userId)
+    else this.setActiveCellar(this.activeOwnerId!)
+  }
+
+  async collaborators() {
+    const user = await this.requireUser()
+    const [guests, invites] = await Promise.all([
+      supabase!.from('cellar_guests').select('guest_id, role').eq('owner_id', user.id),
+      supabase!.from('cellar_invites').select('id, email, role, created_at').eq('owner_id', user.id).order('created_at'),
+    ])
+    if (guests.error) throw guests.error
+    if (invites.error) throw new Error(`Inviti non disponibili: esegui la migrazione in supabase/schema.sql (${invites.error.message})`)
+    const rows = (guests.data ?? []) as { guest_id: string; role: GuestRole }[]
+    const profiles = new Map<string, { display_name: string; email: string }>()
+    if (rows.length) {
+      const { data } = await supabase!.from('profiles')
+        .select('id, display_name, email').in('id', rows.map((g) => g.guest_id))
+      for (const r of (data ?? []) as any[]) profiles.set(r.id, r)
+    }
+    return {
+      collaborators: rows.map((g) => ({
+        guestId: g.guest_id, role: g.role,
+        email: profiles.get(g.guest_id)?.email ?? '', name: profiles.get(g.guest_id)?.display_name ?? '',
+      })),
+      invites: ((invites.data ?? []) as any[]).map((r) => ({ id: r.id, email: r.email, role: r.role, createdAt: r.created_at })),
+    }
+  }
+  async inviteCollaborator(email: string, role: GuestRole) {
+    const user = await this.requireUser()
+    const { error } = await supabase!.from('cellar_invites')
+      .upsert({ owner_id: user.id, email: normalizeEmail(email), role }, { onConflict: 'owner_id,email' })
+    if (error) throw error
+  }
+  async setCollaboratorRole(guestId: string, role: GuestRole) {
+    const user = await this.requireUser()
+    const { error } = await supabase!.from('cellar_guests').update({ role })
+      .eq('owner_id', user.id).eq('guest_id', guestId)
+    if (error) throw error
+  }
+  async removeCollaborator(guestId: string) {
+    const user = await this.requireUser()
+    const { error } = await supabase!.from('cellar_guests').delete()
+      .eq('owner_id', user.id).eq('guest_id', guestId)
+    if (error) throw error
+  }
+  async setInviteRole(id: string, role: GuestRole) {
+    const user = await this.requireUser()
+    const { error } = await supabase!.from('cellar_invites').update({ role })
+      .eq('owner_id', user.id).eq('id', id)
+    if (error) throw error
+  }
+  async revokeInvite(id: string) {
+    const user = await this.requireUser()
+    const { error } = await supabase!.from('cellar_invites').delete()
+      .eq('owner_id', user.id).eq('id', id)
+    if (error) throw error
+  }
+
   async load(): Promise<CellarState> {
-    await this.requireUser()
+    const user = await this.requireUser()
+    await this.refreshCellars(user.id)
+    const owner = this.ownerId(user.id)
     const [wines, tastings, wishlist] = await Promise.all([
-      supabase!.from('wines').select('*').order('name'),
-      supabase!.from('tastings').select('*').order('date', { ascending: false }),
-      supabase!.from('wishlist').select('*').order('created_at', { ascending: false }),
+      supabase!.from('wines').select('*').eq('owner_id', owner).order('name'),
+      supabase!.from('tastings').select('*').eq('owner_id', owner).order('date', { ascending: false }),
+      supabase!.from('wishlist').select('*').eq('owner_id', owner).order('created_at', { ascending: false }),
     ])
     for (const r of [wines, tastings, wishlist]) if (r.error) throw r.error
     const mapped = (wines.data ?? []).map(wineFromRow)
@@ -147,7 +260,7 @@ class SupabaseStore implements Store {
 
   async saveWine(w: Wine): Promise<Wine> {
     const user = await this.requireUser()
-    const row = wineToRow(w, user.id)
+    const row = wineToRow(w, this.ownerId(user.id))
     const isNew = w.id.startsWith('new-') || w.id.startsWith('seed-')
     const q = isNew
       ? supabase!.from('wines').insert(row).select().single()
@@ -163,7 +276,7 @@ class SupabaseStore implements Store {
   }
   async saveWinePhoto(wine: Wine, png: Blob) {
     const user = await this.requireUser()
-    const path = `${user.id}/${wine.id}.png`
+    const path = `${this.ownerId(user.id)}/${wine.id}.png`
     const { error } = await supabase!.storage.from('labels')
       .upload(path, png, { contentType: 'image/png', upsert: true })
     if (error) throw error
@@ -175,7 +288,7 @@ class SupabaseStore implements Store {
   async saveTasting(t: Tasting) {
     const user = await this.requireUser()
     const { error } = await supabase!.from('tastings').insert({
-      owner_id: user.id, wine_id: t.wineId && !t.wineId.startsWith('seed-') ? t.wineId : null,
+      owner_id: this.ownerId(user.id), wine_id: t.wineId && !t.wineId.startsWith('seed-') ? t.wineId : null,
       wine_name: t.wineName, date: t.date, score: t.score,
       visual: t.visual, nose: t.nose, palate: t.palate, notes: t.notes,
       occasion: t.occasion ?? '', food: t.food ?? '', aromas: t.aromas ?? [],
@@ -189,7 +302,7 @@ class SupabaseStore implements Store {
   async saveWish(w: Wish) {
     const user = await this.requireUser()
     const { error } = await supabase!.from('wishlist').insert({
-      owner_id: user.id, name: w.name, producer: w.producer, vintage: w.vintage, notes: w.notes,
+      owner_id: this.ownerId(user.id), name: w.name, producer: w.producer, vintage: w.vintage, notes: w.notes,
     })
     if (error) throw error
   }
@@ -214,7 +327,7 @@ class SupabaseStore implements Store {
     const { error } = await supabase!.auth.signUp({ email, password })
     if (error) throw error
   }
-  async signOut() { await supabase!.auth.signOut(); this.userEmail = null; this.userId = null }
+  async signOut() { await supabase!.auth.signOut(); this.userEmail = null; this.userId = null; this.cellars = []; this.activeOwnerId = null; this.activeCellarId = null; this.activeRole = 'owner' }
 }
 
 export const store: Store = supabase ? new SupabaseStore() : new DemoStore()

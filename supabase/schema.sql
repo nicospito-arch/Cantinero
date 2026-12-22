@@ -186,3 +186,66 @@ create policy labels_update on storage.objects for update
   with check (bucket_id = 'labels' and public.can_edit_cellar((storage.foldername(name))[1]::uuid));
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on public.profiles, public.cellar_guests, public.wines, public.tastings, public.wishlist to authenticated;
+
+-- Invito collaboratore per email (2026-12-23). Idempotente: rieseguire
+-- l'intero schema.sql su un database esistente applica solo questa parte.
+-- profiles.email serve a mostrare nome/email di proprietari e collaboratori.
+alter table public.profiles add column if not exists email text not null default '';
+update public.profiles p set email = coalesce(u.email, '')
+  from auth.users u where u.id = p.id and p.email = '';
+insert into public.profiles (id, display_name, email)
+  select u.id, coalesce(u.raw_user_meta_data ->> 'display_name', ''), coalesce(u.email, '')
+  from auth.users u on conflict (id) do nothing;
+
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, display_name, email)
+  values (new.id, coalesce(new.raw_user_meta_data ->> 'display_name', ''), coalesce(new.email, ''))
+  on conflict (id) do update set email = excluded.email;
+  return new;
+end $$;
+
+-- Profilo leggibile da chi condivide una cantina (proprietario <-> ospite).
+drop policy if exists profiles_shared_read on public.profiles;
+create policy profiles_shared_read on public.profiles for select
+  using (exists (select 1 from public.cellar_guests g
+                 where (g.owner_id = profiles.id and g.guest_id = auth.uid())
+                    or (g.guest_id = profiles.id and g.owner_id = auth.uid())));
+
+create table if not exists public.cellar_invites (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users (id) on delete cascade,
+  email text not null check (email = lower(email) and email like '%@%.%'),
+  role text not null default 'viewer' check (role in ('viewer', 'editor')),
+  created_at timestamptz not null default now(),
+  unique (owner_id, email)
+);
+alter table public.cellar_invites enable row level security;
+drop policy if exists invites_owner on public.cellar_invites;
+create policy invites_owner on public.cellar_invites
+  for all using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+drop policy if exists invites_invitee_read on public.cellar_invites;
+create policy invites_invitee_read on public.cellar_invites for select
+  using (email = lower(coalesce(auth.jwt() ->> 'email', '')));
+grant select, insert, update, delete on public.cellar_invites to authenticated;
+
+-- Al login: converte gli inviti per la propria email in collaborazioni.
+create or replace function public.claim_cellar_invites() returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  me uuid := auth.uid();
+  my_email text := lower(coalesce(auth.jwt() ->> 'email', ''));
+  claimed integer;
+begin
+  if me is null or my_email = '' then return 0; end if;
+  insert into public.cellar_guests (owner_id, guest_id, role)
+    select owner_id, me, role from public.cellar_invites
+    where email = my_email and owner_id <> me
+  on conflict (owner_id, guest_id) do update set role = excluded.role;
+  get diagnostics claimed = row_count;
+  delete from public.cellar_invites where email = my_email;
+  return claimed;
+end $$;
+revoke all on function public.claim_cellar_invites() from public, anon;
+grant execute on function public.claim_cellar_invites() to authenticated;
