@@ -64,6 +64,15 @@ URL e anon key del tuo progetto.
    La `service_role` key non serve e non va mai messa nel frontend o nel repo.
 6. Consigliato: **Authentication → Providers → Email**: disattiva «Allow new users
    to sign up» dopo aver creato il tuo account, così nessuno può registrarsi.
+7. **Login con Google** (pulsante «Continua con Google»):
+   - Google Cloud Console → **APIs & Services → Credentials → Create OAuth client
+     ID** (tipo *Web application*). In *Authorized redirect URIs* metti la callback
+     Supabase: `https://yvkseplpxeckzyvvurtw.supabase.co/auth/v1/callback`.
+   - Supabase → **Authentication → Providers → Google**: abilita il provider e
+     incolla Client ID e Client Secret del client OAuth appena creato.
+   - Supabase → **Authentication → URL Configuration**: Site URL
+     `https://cantinero.nicospito.workers.dev` e stessa URL tra le Redirect URLs
+     consentite (aggiungi anche `http://localhost:5173` per lo sviluppo locale).
 
 ### 2. Cloudflare — hosting e deploy da GitHub
 
