@@ -5,12 +5,17 @@
  * Provider: endpoint OpenAI-compatibile configurabile con AI_BASE_URL / AI_MODEL.
  */
 import { validateImageUrl, type PhotoCandidate } from './lib/photo-core'
+import { handleAlexa } from './lib/alexa'
 
 interface Env {
   ASSETS: { fetch: (req: Request) => Promise<Response> }
   AI_API_KEY?: string
   AI_BASE_URL?: string
   AI_MODEL?: string
+  ALEXA_SKILL_ID?: string
+  ALEXA_OWNER_EMAIL?: string
+  SUPABASE_URL?: string
+  SUPABASE_SERVICE_ROLE_KEY?: string
 }
 
 const json = (body: unknown, status = 200) =>
@@ -48,6 +53,7 @@ async function searchBing(q: string): Promise<PhotoCandidate[]> {
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url)
+    if (url.pathname === '/api/alexa' && req.method === 'POST') return handleAlexa(req, env)
     if (url.pathname === '/api/sommelier' && req.method === 'POST') {
       if (!env.AI_API_KEY) return json({ error: 'IA non configurata: usa il sommelier locale.' }, 501)
       let payload: { wine?: unknown; tasting?: unknown }
