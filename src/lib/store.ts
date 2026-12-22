@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { AuthRequiredError } from './auth-state'
 import { SEED_WINES } from './seed'
 import type { CellarState, Tasting, Wine, Wish } from './types'
 
@@ -53,6 +54,10 @@ export interface Store {
   signInWithGoogle(): Promise<void>
   signUp(email: string, password: string): Promise<void>
   signOut(): Promise<void>
+  /** True se esiste una sessione (anche appena tornata da OAuth). */
+  hasSession(): Promise<boolean>
+  /** Notifica login/logout; ritorna la funzione di unsubscribe. */
+  onAuthChange(cb: (signedIn: boolean) => void): () => void
 }
 
 class DemoStore implements Store {
@@ -74,6 +79,8 @@ class DemoStore implements Store {
   async signInWithGoogle() { return this.signIn() }
   async signUp() { return this.signIn() }
   async signOut() { /* demo */ }
+  async hasSession() { return true }
+  onAuthChange() { return () => {} }
 }
 
 class SupabaseStore implements Store {
@@ -81,9 +88,20 @@ class SupabaseStore implements Store {
   userEmail: string | null = null
   private userId: string | null = null
 
+  async hasSession() {
+    const { data } = await supabase!.auth.getSession()
+    return !!data.session
+  }
+  onAuthChange(cb: (signedIn: boolean) => void) {
+    const { data } = supabase!.auth.onAuthStateChange((_event, session) => cb(!!session))
+    return () => data.subscription.unsubscribe()
+  }
   private async requireUser() {
-    const { data } = await supabase!.auth.getUser()
-    if (!data.user) throw new Error('Accedi per usare la tua cantina.')
+    // Prima la sessione locale (gestisce anche il ritorno OAuth con token
+    // in hash): se manca è un problema di login, non di dati.
+    if (!(await this.hasSession())) throw new AuthRequiredError()
+    const { data, error } = await supabase!.auth.getUser()
+    if (error || !data.user) throw error ?? new AuthRequiredError()
     this.userId = data.user.id; this.userEmail = data.user.email ?? null
     return data.user
   }
