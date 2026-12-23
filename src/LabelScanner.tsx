@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
-import { contentBounds, removeBackgroundPixels } from './lib/photo-core'
+import { contentBounds, hasTransparentBorder, removeBackgroundPixels } from './lib/photo-core'
 import type { ScanLabelResult } from './lib/scan-label'
 import { exactCandidate, mergeCandidateIntoScan, type WineCandidate } from './lib/wine-candidates'
 import { mergeCatalogAndWebCandidates } from './lib/wine-catalog'
@@ -34,7 +34,8 @@ function cutout(source: HTMLCanvasElement): HTMLCanvasElement {
   const c = document.createElement('canvas'); c.width = source.width; c.height = source.height
   const ctx = c.getContext('2d')!; ctx.drawImage(source, 0, 0)
   const img = ctx.getImageData(0, 0, c.width, c.height)
-  removeBackgroundPixels(img.data, c.width, c.height, 18)
+  // Foto web già scontornata: non riscontornare, ritaglia solo il trasparente.
+  if (!hasTransparentBorder(img.data, c.width, c.height)) removeBackgroundPixels(img.data, c.width, c.height, 18)
   ctx.putImageData(img, 0, 0)
   const b = contentBounds(img.data, c.width, c.height)
   if (!b) return c

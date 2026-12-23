@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contentBounds, parseBraveImageResults, removeBackgroundPixels, validateImageUrl } from './photo-core'
+import { contentBounds, hasTransparentBorder, parseBraveImageResults, removeBackgroundPixels, validateImageUrl } from './photo-core'
 
 describe('validateImageUrl', () => {
   it('accetta https pubblico', () => expect(validateImageUrl('https://cdn.example.com/a.jpg')?.hostname).toBe('cdn.example.com'))
@@ -53,5 +53,16 @@ describe('parseBraveImageResults', () => {
       source: 'images.vivino.com',
       title: 'Torrevento I Crinali Primitivo',
     }])
+  })
+})
+
+describe('hasTransparentBorder', () => {
+  it('riconosce PNG già scontornato e rifiuta foto opaca', () => {
+    const cut = new Uint8ClampedArray(10 * 10 * 4)
+    for (let y = 2; y < 9; y++) for (let x = 4; x < 7; x++) cut.set([80,20,30,255], (y*10+x)*4)
+    expect(hasTransparentBorder(cut, 10, 10)).toBe(true)
+    const opaque = new Uint8ClampedArray(10 * 10 * 4)
+    for (let i = 0; i < 100; i++) opaque.set([255,255,255,255], i*4)
+    expect(hasTransparentBorder(opaque, 10, 10)).toBe(false)
   })
 })

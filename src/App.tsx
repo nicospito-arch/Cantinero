@@ -9,7 +9,7 @@ import { store, uid } from './lib/store'
 import { isDemoMode } from './lib/supabase'
 import { phaseAfterLoad, type AppPhase } from './lib/auth-state'
 import type { CellarState, Tasting, Wine, Wish } from './lib/types'
-import { PhotoFinder } from './PhotoFinder'
+import { BulkPhotoCompleter, PhotoFinder } from './PhotoFinder'
 import { LabelScanner, type ScanDraft } from './LabelScanner'
 import { VoiceAdd } from './VoiceAdd'
 import { Pairing } from './Pairing'
@@ -175,7 +175,7 @@ export default function App() {
         )}
         {tab === 'abbinamenti' && <Pairing wines={state.wines} onOpen={setSelected} />}
         {tab === 'altro' && (
-          <Altro state={state} canEdit={perms.canEdit} canDelete={perms.canDelete} onOpen={setSelected} onPhoto={setPhotoWine} onEditWine={setEditing}
+          <Altro state={state} canEdit={perms.canEdit} canDelete={perms.canDelete} onOpen={setSelected} onPhoto={setPhotoWine} onEditWine={setEditing} onPhotoSaved={(w) => setState((st) => st && ({ ...st, wines: st.wines.map((x) => x.id === w.id ? w : x) }))}
             onSaveWine={async (w) => { const saved = await store.saveWine(w); setState((st) => st && ({ ...st, wines: st.wines.map((x) => x.id === saved.id ? saved : x) })) }}
             onWish={async (w) => { await store.saveWish(w); setState((st) => st && ({ ...st, wishlist: [w, ...st.wishlist] })) }}
             onDeleteWish={async (id) => { await store.deleteWish(id); setState((st) => st && ({ ...st, wishlist: st.wishlist.filter((x) => x.id !== id) })) }} />
@@ -197,7 +197,7 @@ export default function App() {
           onPhoto={() => setPhotoWine(selected)}
           onDelete={async () => { await store.deleteWine(selected.id); setState((st) => st && ({ ...st, wines: st.wines.filter((x) => x.id !== selected.id) })); setSelected(null) }} />
       )}
-      {photoWine && <PhotoFinder wine={photoWine} onClose={() => setPhotoWine(null)} onSaved={(w) => {
+      {photoWine && <PhotoFinder key={photoWine.id} wine={photoWine} onClose={() => setPhotoWine(null)} onSaved={(w) => {
         setState((st) => st && ({ ...st, wines: st.wines.map((x) => x.id === w.id ? w : x) })); setSelected(w)
       }} />}
       {scanning && <LabelScanner onClose={() => setScanning(false)} onResult={(d: ScanDraft) => {
@@ -668,7 +668,7 @@ function TastingRow({ t }: { t: Tasting }) {
 }
 
 
-function Altro({ state, canEdit, canDelete, onOpen, onPhoto, onEditWine, onSaveWine, onWish, onDeleteWish }: { state: CellarState; canEdit: boolean; canDelete: boolean; onOpen: (w: Wine) => void; onPhoto: (w: Wine) => void; onEditWine: (w: Wine) => void; onSaveWine: (w: Wine) => Promise<void>; onWish: (w: Wish) => Promise<void>; onDeleteWish: (id: string) => Promise<void> }) {
+function Altro({ state, canEdit, canDelete, onOpen, onPhoto, onEditWine, onPhotoSaved, onSaveWine, onWish, onDeleteWish }: { state: CellarState; canEdit: boolean; canDelete: boolean; onOpen: (w: Wine) => void; onPhoto: (w: Wine) => void; onEditWine: (w: Wine) => void; onPhotoSaved: (w: Wine) => void; onSaveWine: (w: Wine) => Promise<void>; onWish: (w: Wish) => Promise<void>; onDeleteWish: (id: string) => Promise<void> }) {
   const s = stats(state.wines)
   const profile = tasteProfile(state.tastings, state.wines)
   const by = (key: (w: Wine) => string) => {
@@ -720,6 +720,7 @@ function Altro({ state, canEdit, canDelete, onOpen, onPhoto, onEditWine, onSaveW
       ))}
 
       <CatalogImportSection canEdit={canEdit} />
+      <BulkPhotoCompleter wines={state.wines} canEdit={canEdit} onSaved={onPhotoSaved} onReview={onPhoto} />
       <MaintenanceSection state={state} canEdit={canEdit} onOpen={onOpen} onPhoto={onPhoto} onEditWine={onEditWine} onSaveWine={onSaveWine} />
       <CollaboratorsSection />
       <h2>App sul telefono</h2>
