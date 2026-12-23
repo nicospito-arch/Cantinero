@@ -45,6 +45,9 @@ alter table public.wine_catalog add column if not exists aliases text[] not null
 alter table public.wine_catalog add column if not exists quality int not null default 50 check (quality between 0 and 100);
 alter table public.wine_catalog add column if not exists confirmations int not null default 0 check (confirmations >= 0);
 alter table public.wine_catalog add column if not exists created_by uuid references auth.users (id) on delete set null;
+-- Indici legacy troppo restrittivi per il catalogo multi-vintage.
+drop index if exists public.wine_catalog_name_producer_uidx;
+drop index if exists public.wine_catalog_source_uidx;
 create unique index if not exists wine_catalog_source_source_id_uidx on public.wine_catalog (source, source_id);
 notify pgrst, 'reload schema';
 
