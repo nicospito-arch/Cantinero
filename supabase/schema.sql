@@ -230,6 +230,7 @@ begin
     update public.cellar_invites set email = lower(invited_email) where email is null and invited_email is not null;
   end if;
 end $$;
+alter table public.cellar_invites add column if not exists role text not null default 'viewer' check (role in ('viewer', 'editor'));
 create unique index if not exists cellar_invites_owner_email_uidx on public.cellar_invites (owner_id, email);
 alter table public.cellar_invites enable row level security;
 drop policy if exists invites_owner on public.cellar_invites;
