@@ -120,7 +120,7 @@ export default {
 
     if (url.pathname === '/api/scan-label' && req.method === 'POST') {
       if (!hasAIProvider(env)) return json({ error: 'Scansione IA non configurata: binding Workers AI assente e nessun Secret provider.' }, 501)
-      let payload: { image?: unknown }
+      let payload: { image?: unknown; includeCandidates?: unknown }
       try { payload = await req.json() } catch { return json({ error: 'JSON non valido' }, 400) }
       const image = typeof payload.image === 'string' ? payload.image : ''
       if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image) || image.length > 8_000_000)
@@ -135,7 +135,7 @@ export default {
         ], { temperature: 0, maxTokens: 700 })
         const result = parseScanLabel(content)
         const query = candidateQuery(result)
-        const candidates = await buildWineCandidates(env, query, result)
+        const candidates = payload.includeCandidates === false ? [] : await buildWineCandidates(env, query, result)
         return json({ result, query, candidates })
       } catch (e) {
         return json({ error: e instanceof Error ? `Scansione non riuscita: ${e.message}` : 'Scansione non riuscita' }, 502)

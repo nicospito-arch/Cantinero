@@ -3,6 +3,7 @@ import type { ScanLabelResult } from './scan-label'
 
 export interface WineCandidate {
   id: string
+  catalogId?: string
   name: string
   producer: string | null
   vintage: number | null
