@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contentBounds, removeBackgroundPixels, validateImageUrl } from './photo-core'
+import { contentBounds, parseBraveImageResults, removeBackgroundPixels, validateImageUrl } from './photo-core'
 
 describe('validateImageUrl', () => {
   it('accetta https pubblico', () => expect(validateImageUrl('https://cdn.example.com/a.jpg')?.hostname).toBe('cdn.example.com'))
@@ -37,5 +37,21 @@ describe('removeBackgroundPixels', () => {
   })
   it('contentBounds null se tutto trasparente', () => {
     expect(contentBounds(new Uint8ClampedArray(16), 2, 2)).toBeNull()
+  })
+})
+
+
+describe('parseBraveImageResults', () => {
+  it('decodifica URL originale, thumbnail e titolo', () => {
+    const original = 'https://images.vivino.com/thumbs/test_375x500.jpg'
+    const encoded = btoa(original).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    const chunks = encoded.match(/.{1,16}/g)?.join('/') ?? encoded
+    const html = `<img src="https://imgs.search.brave.com/hash/rs:fit:500:0:1:0/g:ce/${chunks}" alt="Torrevento I Crinali Primitivo" data-rank="0">`
+    expect(parseBraveImageResults(html)).toEqual([{
+      url: original,
+      thumbnail: `https://imgs.search.brave.com/hash/rs:fit:500:0:1:0/g:ce/${chunks}`,
+      source: 'images.vivino.com',
+      title: 'Torrevento I Crinali Primitivo',
+    }])
   })
 })

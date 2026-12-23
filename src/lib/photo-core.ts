@@ -80,3 +80,46 @@ export function contentBounds(data: Uint8ClampedArray, width: number, height: nu
     height: Math.min(height, maxY + pad + 1) - Math.max(0, minY - pad),
   }
 }
+
+function decodeHtml(value: string): string {
+  return value
+    .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim()
+}
+
+function braveOriginalUrl(thumbnail: string): string | null {
+  try {
+    const url = new URL(thumbnail)
+    const marker = '/g:ce/'
+    const index = url.pathname.indexOf(marker)
+    if (index < 0) return null
+    const encoded = url.pathname.slice(index + marker.length).replace(/\//g, '')
+    const padded = encoded + '='.repeat((4 - encoded.length % 4) % 4)
+    const binary = atob(padded.replace(/-/g, '+').replace(/_/g, '/'))
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
+    const original = new TextDecoder().decode(bytes)
+    return validateImageUrl(original)?.href ?? null
+  } catch { return null }
+}
+
+/** Estrae foto e titoli dalla pagina immagini Brave, usata perché DDG/Bing bloccano spesso il Worker. */
+export function parseBraveImageResults(html: string): PhotoCandidate[] {
+  const out: PhotoCandidate[] = []
+  for (const match of html.matchAll(/<img\b[^>]*\bdata-rank="(\d+)"[^>]*>/gi)) {
+    const tag = match[0]
+    const src = tag.match(/\bsrc="([^"]+)"/i)?.[1]
+    const alt = tag.match(/\balt="([^"]*)"/i)?.[1] ?? ''
+    if (!src) continue
+    const thumbnail = decodeHtml(src)
+    const original = braveOriginalUrl(thumbnail)
+    if (!original) continue
+    out.push({
+      url: original,
+      thumbnail,
+      source: new URL(original).hostname,
+      title: decodeHtml(alt),
+    })
+    if (out.length >= 24) break
+  }
+  return out
+}

@@ -1,11 +1,13 @@
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { contentBounds, removeBackgroundPixels } from './lib/photo-core'
 import type { ScanLabelResult } from './lib/scan-label'
+import { mergeCandidateIntoScan, type WineCandidate } from './lib/wine-candidates'
 
 export interface ScanDraft { result: ScanLabelResult; photo: Blob | null; preview: string }
 
 type PhotoMode = 'cutout' | 'original' | 'none'
+type Phase = 'camera' | 'identifying' | 'candidates' | 'review'
 
 async function resized(file: File, max: number): Promise<HTMLCanvasElement> {
   const bmp = await createImageBitmap(file)
@@ -39,43 +41,96 @@ function cutout(source: HTMLCanvasElement): HTMLCanvasElement {
   return out
 }
 
-const PHOTO_MODES: { id: PhotoMode; label: string; hint: string }[] = [
-  { id: 'cutout', label: 'Scontornata', hint: 'Bottiglia pulita, senza sfondo: è la foto che vedrai in cantina.' },
-  { id: 'original', label: 'Originale', hint: 'Salva la foto così com’è, con il suo sfondo.' },
-  { id: 'none', label: 'Nessuna', hint: 'Identifica soltanto l’etichetta, senza salvare la foto.' },
+async function canvasFromBlob(source: Blob): Promise<HTMLCanvasElement> {
+  const bmp = await createImageBitmap(source)
+  const scale = Math.min(1, 900 / Math.max(bmp.width, bmp.height))
+  const c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(bmp.width * scale)); c.height = Math.max(1, Math.round(bmp.height * scale))
+  c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height)
+  return c
+}
+
+const PHOTO_MODES: { id: PhotoMode; label: string }[] = [
+  { id: 'cutout', label: 'Scontornata' },
+  { id: 'original', label: 'Originale' },
+  { id: 'none', label: 'Nessuna' },
 ]
 
+function blankScan(query: string): ScanLabelResult {
+  return {
+    name: query.trim() || null, producer: null, vintage: null, type: 'rosso', region: null,
+    denomination: null, grapes: null, alcohol: null, formatMl: 750, confidence: 0.4,
+    notes: 'Aggiunta manuale da ricerca.', uncertainFields: ['producer', 'vintage', 'denomination', 'region'],
+  }
+}
+
 export function LabelScanner({ onClose, onResult }: { onClose: () => void; onResult: (d: ScanDraft) => void }) {
+  const [phase, setPhase] = useState<Phase>('camera')
+  const [cameraOn, setCameraOn] = useState(false)
+  const [cameraError, setCameraError] = useState('')
   const [preview, setPreview] = useState('')
   const [cutoutPreview, setCutoutPreview] = useState('')
   const [photoMode, setPhotoMode] = useState<PhotoMode>('cutout')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const [scanResult, setScanResult] = useState<ScanLabelResult | null>(null)
+  const [candidates, setCandidates] = useState<WineCandidate[]>([])
+  const [query, setQuery] = useState('')
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const photoRef = useRef<HTMLCanvasElement | null>(null)
   const cutoutRef = useRef<HTMLCanvasElement | null>(null)
 
-  const pick = async (file: File | undefined) => {
-    if (!file) return
-    setError(''); setBusy('Preparo la foto…')
-    try {
-      const canvas = await resized(file, 1600)
-      const photo = scaledCanvas(canvas, 900)
-      const cut = cutout(photo)
-      canvasRef.current = canvas
-      photoRef.current = photo
-      cutoutRef.current = cut
-      setPreview(canvas.toDataURL('image/jpeg', 0.85))
-      setCutoutPreview(cut.toDataURL('image/png'))
-      setPhotoMode('cutout')
-    } catch { setError('Foto non leggibile: riprova con un’altra immagine.') }
-    finally { setBusy('') }
-  }
+  const stopCamera = useCallback(() => {
+    streamRef.current?.getTracks().forEach((track) => track.stop())
+    streamRef.current = null
+    setCameraOn(false)
+  }, [])
 
-  const scan = async () => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    setBusy('Leggo l’etichetta con l’IA…'); setError('')
+  const startCamera = useCallback(async () => {
+    setCameraError('')
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Fotocamera live non disponibile in questo browser: usa Fotocamera o Galleria qui sotto.')
+      return
+    }
+    try {
+      stopCamera()
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } },
+        audio: false,
+      })
+      streamRef.current = stream
+      setCameraOn(true)
+    } catch {
+      setCameraOn(false)
+      setCameraError('Permesso fotocamera non concesso. Puoi riprovare oppure scegliere una foto dalla galleria.')
+    }
+  }, [stopCamera])
+
+  useEffect(() => {
+    void startCamera()
+    return () => { streamRef.current?.getTracks().forEach((track) => track.stop()) }
+  }, [startCamera])
+
+  useEffect(() => {
+    if (videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current
+      void videoRef.current.play().catch(() => undefined)
+    }
+  }, [cameraOn, phase])
+
+  const close = () => { stopCamera(); onClose() }
+
+  const identify = async (canvas: HTMLCanvasElement) => {
+    setPhase('identifying'); setError('')
+    const stages = ['Leggo l’etichetta…', 'Cerco le corrispondenze…', 'Ordino i candidati per confidenza…']
+    let stage = 0
+    setBusy(stages[0])
+    const timer = window.setInterval(() => {
+      stage = Math.min(stage + 1, stages.length - 1)
+      setBusy(stages[stage])
+    }, 4500)
     try {
       const image = canvas.toDataURL('image/jpeg', 0.85)
       const res = await fetch('/api/scan-label', {
@@ -83,85 +138,272 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Scansione non riuscita')
-      let photo: Blob | null = null
-      if (photoMode === 'cutout' && cutoutRef.current) photo = await blob(cutoutRef.current, 'image/png')
-      else if (photoMode === 'original' && photoRef.current) photo = await blob(photoRef.current, 'image/png')
-      onResult({ result: data.result as ScanLabelResult, photo, preview })
-    } catch (e) { setError(e instanceof Error ? e.message : 'Scansione non riuscita') }
+      setScanResult(data.result as ScanLabelResult)
+      setCandidates(Array.isArray(data.candidates) ? data.candidates as WineCandidate[] : [])
+      setQuery(typeof data.query === 'string' ? data.query : '')
+      setPhase('candidates')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Scansione non riuscita')
+      setPhase('review')
+    } finally {
+      window.clearInterval(timer)
+      setBusy('')
+    }
+  }
+
+  const processCanvas = async (canvas: HTMLCanvasElement) => {
+    stopCamera()
+    const photo = scaledCanvas(canvas, 900)
+    const cut = cutout(photo)
+    canvasRef.current = canvas
+    photoRef.current = photo
+    cutoutRef.current = cut
+    setPreview(canvas.toDataURL('image/jpeg', 0.85))
+    setCutoutPreview(cut.toDataURL('image/png'))
+    setPhotoMode('cutout')
+    await identify(canvas)
+  }
+
+  const capture = async () => {
+    const video = videoRef.current
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setCameraError('La fotocamera si sta ancora avviando: attendi un istante e riprova.')
+      return
+    }
+    const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(video.videoWidth * scale)
+    canvas.height = Math.round(video.videoHeight * scale)
+    canvas.getContext('2d')!.drawImage(video, 0, 0, canvas.width, canvas.height)
+    await processCanvas(canvas)
+  }
+
+  const pick = async (file: File | undefined) => {
+    if (!file) return
+    setError(''); setBusy('Preparo la foto…')
+    try { await processCanvas(await resized(file, 1600)) }
+    catch { setError('Foto non leggibile: riprova con un’altra immagine.'); setBusy('') }
+  }
+
+  const searchCandidates = async () => {
+    const q = query.trim()
+    if (q.length < 3) { setError('Scrivi almeno produttore o nome del vino.'); return }
+    setBusy('Cerco i candidati…'); setError('')
+    try {
+      const res = await fetch('/api/wine-candidates', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: q }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Ricerca non riuscita')
+      setCandidates(Array.isArray(data.candidates) ? data.candidates as WineCandidate[] : [])
+      setPhase('candidates')
+    } catch (e) { setError(e instanceof Error ? e.message : 'Ricerca non riuscita') }
     finally { setBusy('') }
   }
 
+  const userPhoto = async (): Promise<Blob | null> => {
+    if (photoMode === 'cutout' && cutoutRef.current) return blob(cutoutRef.current, 'image/png')
+    if (photoMode === 'original' && photoRef.current) return blob(photoRef.current, 'image/png')
+    return null
+  }
+
+  const chooseCandidate = async (candidate: WineCandidate) => {
+    setBusy('Preparo la scheda…'); setError('')
+    try {
+      let photo: Blob | null = null
+      let shown = preview
+      if (candidate.photoUrl) {
+        try {
+          const res = await fetch(`/api/bottle-photo/image?url=${encodeURIComponent(candidate.photoUrl)}`)
+          if (res.ok) {
+            const canvas = await canvasFromBlob(await res.blob())
+            const cut = cutout(canvas)
+            photo = await blob(cut, 'image/png')
+            shown = cut.toDataURL('image/png')
+          }
+        } catch { /* sotto: foto dell'utente come riserva */ }
+      }
+      if (!photo) photo = await userPhoto()
+      const base = scanResult ?? blankScan(query)
+      stopCamera()
+      onResult({ result: mergeCandidateIntoScan(base, candidate), photo, preview: shown || candidate.thumbnailUrl || '' })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Non riesco a preparare la scheda.')
+      setBusy('')
+    }
+  }
+
+  const addManually = async () => {
+    setBusy('Preparo la scheda manuale…'); setError('')
+    try {
+      const photo = await userPhoto()
+      stopCamera()
+      onResult({ result: scanResult ?? blankScan(query), photo, preview })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Non riesco a preparare la scheda.')
+      setBusy('')
+    }
+  }
+
+  const retake = () => {
+    setPhase('camera'); setError(''); setCandidates([]); setScanResult(null)
+    void startCamera()
+  }
+
   const shownPreview = photoMode === 'cutout' && cutoutPreview ? cutoutPreview : preview
-  const activeHint = PHOTO_MODES.find((m) => m.id === photoMode)?.hint
+  const manualCard = (
+    <div className="manual-wine-card">
+      <div>
+        <p>Non trovi il tuo vino?</p>
+        <strong>Aggiungilo manualmente!</strong>
+        <span>Bastano pochi secondi: verifichi i dati letti dall’etichetta.</span>
+      </div>
+      <button type="button" className="manual-wine-button" disabled={!!busy} onClick={() => void addManually()}>
+        <Icon name="plus" /> Manuale
+      </button>
+    </div>
+  )
 
   return (
     <div className="sheet scan-sheet" role="dialog" aria-label="Scansiona etichetta">
-      <button className="close" onClick={onClose} aria-label="Chiudi">×</button>
-      <p className="hero-kicker">Aggiungi bottiglia · Passo 1 di 2</p>
-      <h2>Scansiona l’etichetta</h2>
-      <p className="muted scan-intro">Inquadra tutta la bottiglia, con l’etichetta frontale e ben illuminata. Poi controlli tu i dati prima di salvare.</p>
+      <button className="close" onClick={close} aria-label="Chiudi">×</button>
 
-      {!preview ? (
+      {phase === 'camera' && (
         <>
-          <div className="scan-viewfinder" aria-hidden>
+          <p className="hero-kicker">Aggiungi bottiglia · Passo 1 di 2</p>
+          <h2>Scansiona l’etichetta</h2>
+          <p className="muted scan-intro">Fotocamera live: inquadra tutta la bottiglia, etichetta frontale e ben illuminata.</p>
+          <div className="live-camera">
+            {cameraOn
+              ? <video ref={videoRef} playsInline muted autoPlay aria-label="Anteprima fotocamera live" />
+              : (
+                <div className="live-camera-empty">
+                  <span className="scan-bottle"><Icon name="bottle" /></span>
+                  <p>{cameraError || 'Avvio la fotocamera…'}</p>
+                  {cameraError && <button type="button" onClick={() => void startCamera()}>Riprova fotocamera</button>}
+                </div>
+              )}
             <span className="scan-corner tl" /><span className="scan-corner tr" />
             <span className="scan-corner bl" /><span className="scan-corner br" />
-            <span className="scan-bottle"><Icon name="bottle" /></span>
-            <p>Etichetta al centro</p>
+            {cameraOn && <span className="live-badge"><i /> Live</span>}
           </div>
-          <ul className="scan-tips">
-            <li>Frontale</li><li>Buona luce</li><li>Senza riflessi</li>
-          </ul>
+          <ul className="scan-tips"><li>Frontale</li><li>Buona luce</li><li>Senza riflessi</li></ul>
+          <div className="camera-controls">
+            <label className="camera-gallery" aria-label="Scegli dalla galleria">
+              <Icon name="image" /><span>Galleria</span>
+              <input type="file" accept="image/*" hidden onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = '' }} />
+            </label>
+            <button type="button" className="capture-button" disabled={!cameraOn || !!busy} onClick={() => void capture()} aria-label="Scatta la foto">
+              <span />
+            </button>
+            <label className="camera-gallery" aria-label="Usa la fotocamera del telefono">
+              <Icon name="camera" /><span>Telefono</span>
+              <input type="file" accept="image/*" capture="environment" hidden onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = '' }} />
+            </label>
+          </div>
+          {busy && <p className="banner" role="status">{busy}</p>}
+          {error && <p className="banner error">{error}</p>}
         </>
-      ) : (
+      )}
+
+      {phase === 'identifying' && (
         <>
+          <p className="hero-kicker">Aggiungi bottiglia · Passo 1 di 2</p>
+          <h2>Cerco il vino</h2>
+          <div className="scan-stage">
+            <img src={preview} alt="Foto appena scattata" />
+            <div className="scan-busy" role="status"><span className="spinner" aria-hidden />{busy || 'Leggo l’etichetta…'}</div>
+          </div>
+          <p className="muted scan-intro">Confronto produttore, nome e denominazione, poi ti propongo i candidati in ordine di confidenza.</p>
+        </>
+      )}
+
+      {phase === 'review' && (
+        <>
+          <p className="hero-kicker">Aggiungi bottiglia · Passo 1 di 2</p>
+          <h2>Foto pronta</h2>
           <div className={`scan-stage ${photoMode === 'cutout' ? 'is-cutout' : ''}`}>
-            <img src={shownPreview} alt={photoMode === 'cutout' ? 'Anteprima bottiglia scontornata' : 'Anteprima etichetta'} />
+            <img src={shownPreview} alt="Anteprima bottiglia" />
             <span className="scan-stage-badge">{photoMode === 'cutout' ? 'Scontornata' : photoMode === 'original' ? 'Originale' : 'Solo identificazione'}</span>
-            {busy && <div className="scan-busy" role="status"><span className="spinner" aria-hidden />{busy}</div>}
+          </div>
+          {error && <p className="banner error">{error}</p>}
+          <div className="scan-actions">
+            <button type="button" onClick={retake}>Rifai la foto</button>
+            <button type="button" className="primary" disabled={!!busy || !canvasRef.current} onClick={() => canvasRef.current && void identify(canvasRef.current)}>
+              Riprova identificazione
+            </button>
+          </div>
+          <button type="button" className="primary big" disabled={!!busy} onClick={() => void addManually()}>Aggiungi manualmente</button>
+        </>
+      )}
+
+      {phase === 'candidates' && (
+        <>
+          <p className="hero-kicker">Aggiungi bottiglia · Passo 1 di 2</p>
+          <h2>Scegli il vino</h2>
+          <p className="muted scan-intro">Candidati ordinati per confidenza. Tocca quello corretto oppure aggiungilo manualmente.</p>
+          <form className="candidate-search" onSubmit={(e) => { e.preventDefault(); void searchCandidates() }}>
+            <label>
+              <span>Sii preciso!</span>
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Produttore + nome del vino" aria-label="Cerca un vino" />
+            </label>
+            <button type="button" className="candidate-camera" onClick={retake} aria-label="Scansiona un’altra etichetta"><Icon name="camera" /></button>
+            <button type="submit" className="primary candidate-search-button" disabled={!!busy}><Icon name="search" /> Cerca</button>
+          </form>
+
+          {busy && <p className="banner" role="status">{busy}</p>}
+          {error && <p className="banner error">{error}</p>}
+          {!candidates.length && !busy && <p className="banner">Nessun candidato affidabile: modifica la ricerca oppure aggiungilo manualmente.</p>}
+
+          <div className="candidate-list">
+            {candidates.map((candidate, index) => (
+              <div key={candidate.id} className="candidate-wrap">
+                <button type="button" className="wine-candidate" disabled={!!busy} onClick={() => void chooseCandidate(candidate)}>
+                  <span className="wine-candidate-photo">
+                    {candidate.thumbnailUrl || candidate.photoUrl
+                      ? <img src={candidate.thumbnailUrl || candidate.photoUrl || ''} alt="" loading="lazy" />
+                      : <Icon name="bottle" />}
+                  </span>
+                  <span className="wine-candidate-main">
+                    <span className="wine-candidate-top">
+                      <small>{candidate.producer || candidate.region || 'Produttore da verificare'}</small>
+                      <span className={`confidence-pill ${candidate.confidence >= 0.85 ? 'high' : candidate.confidence >= 0.65 ? 'medium' : 'low'}`}>
+                        {Math.round(candidate.confidence * 100)}%
+                      </span>
+                    </span>
+                    <strong>{candidate.name}{candidate.vintage ? ` ${candidate.vintage}` : ''}</strong>
+                    <span className="wine-candidate-meta">
+                      {[candidate.denomination, candidate.region].filter(Boolean).join(' · ') || 'Denominazione da verificare'}
+                    </span>
+                    {candidate.reason && <span className="wine-candidate-reason">{candidate.reason}</span>}
+                    <span className="wine-candidate-bottom">
+                      <span className="confidence-bar"><i style={{ width: `${Math.round(candidate.confidence * 100)}%` }} /></span>
+                      <span>{candidate.formatMl ? `${Math.round(candidate.formatMl / 10)}cl` : '75cl'}</span>
+                    </span>
+                  </span>
+                </button>
+                {index === Math.min(2, candidates.length - 1) && manualCard}
+              </div>
+            ))}
+            {!candidates.length && manualCard}
           </div>
 
-          <div className="scan-photo-choice">
+          <div className="manual-photo-choice">
             <div>
-              <strong>Foto della bottiglia</strong>
-              <p>{activeHint}</p>
+              <strong>Foto se aggiungi manualmente</strong>
+              <p>Il candidato scelto usa invece la sua foto bottiglia, scontornata automaticamente.</p>
             </div>
-            <div className="segmented" role="radiogroup" aria-label="Foto da salvare">
+            <div className="segmented" role="radiogroup" aria-label="Foto da salvare nell’aggiunta manuale">
               {PHOTO_MODES.map((mode) => (
-                <button
-                  key={mode.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={photoMode === mode.id}
-                  className={photoMode === mode.id ? 'on' : ''}
-                  onClick={() => setPhotoMode(mode.id)}
-                >
+                <button key={mode.id} type="button" role="radio" aria-checked={photoMode === mode.id}
+                  className={photoMode === mode.id ? 'on' : ''} onClick={() => setPhotoMode(mode.id)}>
                   {mode.label}
                 </button>
               ))}
             </div>
+            {preview && <img className="manual-photo-preview" src={shownPreview} alt="Foto scattata da te" />}
           </div>
         </>
-      )}
-
-      <div className="scan-actions">
-        <label className="file-btn primary"><Icon name="camera" />{preview ? 'Rifai la foto' : 'Fotocamera'}
-          <input type="file" accept="image/*" capture="environment" hidden onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = '' }} />
-        </label>
-        <label className="file-btn">Galleria
-          <input type="file" accept="image/*" hidden onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = '' }} />
-        </label>
-      </div>
-
-      {!preview && busy && <p className="banner" role="status">{busy}</p>}
-      {error && <p className="banner error">{error}</p>}
-      {preview && (
-        <div className="scan-footer">
-          <button className="primary big" disabled={!!busy} onClick={() => void scan()}>
-            {busy ? 'Identificazione in corso…' : 'Identifica bottiglia'}
-          </button>
-          <p>Passo 2: verifichi nome, produttore e annata.</p>
-        </div>
       )}
     </div>
   )
