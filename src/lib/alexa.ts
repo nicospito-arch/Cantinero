@@ -66,10 +66,10 @@ class SupabaseAdmin {
     if (!res.ok) throw new Error(`Supabase HTTP ${res.status}`)
     return ((await res.json()) as any[]).map(rowToWine)
   }
-  async addWine(ownerId: string, name: string, producer: string, vintage: number | null) {
+  async addWine(ownerId: string, name: string, producer: string, vintage: number | null, quantity = 1) {
     const res = await fetch(`${this.base}/rest/v1/wines`, {
       method: 'POST', headers: { ...this.headers(), prefer: 'return=minimal' },
-      body: JSON.stringify({ owner_id: ownerId, name, producer, vintage, type: 'rosso', quantity: 1, notes: 'Aggiunta via Alexa: completa scheda in app.' }),
+      body: JSON.stringify({ owner_id: ownerId, name, producer, vintage, type: 'rosso', quantity, notes: 'Aggiunta via Alexa: completa scheda in app.' }),
     })
     if (!res.ok) throw new Error(`Supabase HTTP ${res.status}`)
   }
@@ -127,8 +127,10 @@ export async function handleAlexa(req: Request, env: AlexaEnv): Promise<Response
       if (!name) return json(speak('Che bottiglia aggiungo? Dimmi il nome, per esempio: aggiungi Barolo 2019.', false, 'Che bottiglia aggiungo?'))
       const vintage = parseVintage(slot('annata')) ?? parseVintage(name)
       const cleanName = name.replace(/\b(19|20)\d{2}\b/, '').trim() || name
-      await db.addWine(ownerId, cleanName, slot('produttore'), vintage)
-      return json(speak(`Aggiunta in cantina: ${cleanName}${vintage ? ` ${vintage}` : ''}. Completa la scheda in app quando vuoi.`))
+      const producer = slot('produttore').replace(/^(cantina|produttore)\s+/i, '')
+      const quantity = Math.min(99, Math.max(1, Number(slot('quantita')) || 1))
+      await db.addWine(ownerId, cleanName, producer, vintage, quantity)
+      return json(speak(`Aggiunte in cantina: ${quantity} ${quantity === 1 ? 'bottiglia' : 'bottiglie'} di ${cleanName}${vintage ? ` ${vintage}` : ''}${producer ? `, cantina ${producer}` : ''}. Completa la scheda in app quando vuoi.`))
     }
 
     const wines = await db.wines(ownerId)

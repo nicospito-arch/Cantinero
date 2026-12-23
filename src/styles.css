@@ -147,3 +147,16 @@ input[type=range] { accent-color:var(--accent); }
 label.check{display:flex;gap:.5rem;align-items:center;margin:.5rem 0}
 label.uncertain input,label.uncertain select{outline:2px solid #e0a458;background:rgba(224,164,88,.14)}
 label.uncertain{color:#e8b877}
+.ai-guidance { background:linear-gradient(145deg,#2b1d26,#21181d); border:1px solid var(--gold); border-radius:14px; padding:12px 14px; margin:12px 0; }
+.ai-guidance p { line-height:1.45; } .ai-guidance ul { margin:8px 0 0; padding-left:18px; color:var(--muted); }
+.chip.expected { border-style:dashed; color:var(--gold); }
+.assessment { border-top:1px solid #4a3540; margin-top:10px; padding-top:8px; }
+.maintenance-hero { margin:14px 0; }
+.alert-alta { border-left:4px solid var(--red); } .alert-media { border-left:4px solid #e0a458; } .alert-bassa { border-left:4px solid var(--gold); }
+
+/* Inserimento a voce */
+.voice-sheet { z-index: 40; }
+.voice-mic.listening { background: var(--red); border-color: var(--red); animation: voice-pulse 1.2s ease-in-out infinite; }
+@keyframes voice-pulse { 50% { filter: brightness(1.25); } }
+.voice-interim { color: var(--gold); font-style: italic; }
+.voice-conf { color: var(--gold); font-size: .78rem; font-weight: 700; }

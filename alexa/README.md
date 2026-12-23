@@ -4,7 +4,7 @@ Chiedi ad Alexa quale bottiglia aprire, aggiungi una bottiglia o segna «aperta�
 l'endpoint è il Worker Cloudflare di Cantinero, `POST /api/alexa`.
 
 Esempi: «Alexa, apri Cantinero» · «che bottiglia apro stasera» · «cosa apro con
-la tagliata» · «aggiungi Barolo 2019» · «ho aperto il Moscato» · «aperta la Ribolla».
+la tagliata» · «aggiungi Barolo 2019» · «aggiungi due bottiglie di Barolo 2019 cantina Fontanafredda» · «ho aperto il Moscato» · «aperta la Ribolla».
 
 ## Configurazione (una volta sola)
 
