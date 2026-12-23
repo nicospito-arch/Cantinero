@@ -31,6 +31,23 @@ create table if not exists public.wine_catalog (
   updated_at timestamptz not null default now(),
   unique (source, source_id)
 );
+
+-- Se wine_catalog esisteva già con uno schema ridotto, completa le colonne.
+alter table public.wine_catalog add column if not exists source text not null default 'cantinero';
+alter table public.wine_catalog add column if not exists source_id text not null default '';
+alter table public.wine_catalog add column if not exists barcode text;
+alter table public.wine_catalog add column if not exists vintage int check (vintage between 1900 and 2100);
+alter table public.wine_catalog add column if not exists type text not null default 'rosso' check (type in ('rosso','bianco','rosato','spumante','dolce','altro'));
+alter table public.wine_catalog add column if not exists format_ml int check (format_ml between 100 and 20000);
+alter table public.wine_catalog add column if not exists alcohol numeric(4,1) check (alcohol between 0 and 30);
+alter table public.wine_catalog add column if not exists source_url text;
+alter table public.wine_catalog add column if not exists aliases text[] not null default '{}';
+alter table public.wine_catalog add column if not exists quality int not null default 50 check (quality between 0 and 100);
+alter table public.wine_catalog add column if not exists confirmations int not null default 0 check (confirmations >= 0);
+alter table public.wine_catalog add column if not exists created_by uuid references auth.users (id) on delete set null;
+create unique index if not exists wine_catalog_source_uidx on public.wine_catalog (source, source_id);
+notify pgrst, 'reload schema';
+
 create unique index if not exists wine_catalog_barcode_uidx
   on public.wine_catalog (barcode) where barcode is not null and barcode <> '';
 create index if not exists wine_catalog_search_trgm_idx
