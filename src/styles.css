@@ -136,3 +136,14 @@ input[type=range] { accent-color:var(--accent); }
 .cellar-switch{display:flex;align-items:center;gap:10px;margin:10px 0;font-weight:600}
 .cellar-switch select{flex:1}
 .row.wrap{flex-wrap:wrap}
+
+/* Scansione etichetta AI */
+.file-btn{display:inline-flex;align-items:center;gap:.4rem;padding:.65rem 1rem;border:1px solid var(--border,#444);border-radius:12px;cursor:pointer;background:var(--surface,#222)}
+.file-btn.primary{background:var(--accent,#7a1f2b);color:#fff;border-color:transparent}
+.scan-preview img,.scan-result img{max-width:100%;max-height:320px;border-radius:14px;object-fit:contain}
+.scan-preview{margin:1rem 0;text-align:center}
+.scan-result{display:flex;gap:1rem;align-items:center;margin:.8rem 0}
+.scan-result img{width:90px;max-height:130px}
+label.check{display:flex;gap:.5rem;align-items:center;margin:.5rem 0}
+label.uncertain input,label.uncertain select{outline:2px solid #e0a458;background:rgba(224,164,88,.14)}
+label.uncertain{color:#e8b877}
