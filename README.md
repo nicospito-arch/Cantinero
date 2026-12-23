@@ -326,7 +326,7 @@ database simile a Oeni, partendo dai vini realmente incontrati.
 
 Installazione/migrazione:
 
-1. Esegui `supabase/schema.sql` in Supabase Dashboard → SQL Editor.
+1. Esegui `supabase/schema.sql` in Supabase Dashboard → SQL Editor; se la cantina esiste già, basta `supabase/catalog-schema.sql` (solo catalogo).
 2. In Cantinero vai in Altro → Catalogo vini → **Importa catalogo vini**: l'app carica `public/catalog-seed.json` in Supabase a blocchi, senza incollare SQL enormi. In alternativa esegui in ordine `supabase/catalog-seed-1.sql` … `catalog-seed-4.sql` nel SQL Editor.
 3. Ricarica Cantinero e prova la ricerca "i crinali primitivo di manduria":
    i candidati con badge "Catalogo" arrivano dal database locale.
