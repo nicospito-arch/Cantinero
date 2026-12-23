@@ -389,7 +389,8 @@ function WineForm({ wine, scanInfo, onClose, onSave }: { wine: Wine; scanInfo?: 
   return (
     <form className="sheet" onSubmit={async (e) => { e.preventDefault(); await onSave(f) }}>
       <button type="button" className="close" onClick={onClose} aria-label="Chiudi">×</button>
-      <h2>{wine.name ? 'Modifica bottiglia' : 'Nuova bottiglia'}</h2>
+      {scanInfo && <p className="hero-kicker">Aggiungi bottiglia · Passo 2 di 2</p>}
+      <h2>{scanInfo ? 'Verifica la bottiglia' : wine.name ? 'Modifica bottiglia' : 'Nuova bottiglia'}</h2>
       {scanInfo && <div className="scan-result"><img src={scanInfo.preview} alt="Etichetta scansionata" /><p>Identificata con confidenza <strong>{Math.round(scanInfo.result.confidence * 100)}%</strong>. Controlla i campi evidenziati: sono incerti o illeggibili, correggili prima di salvare.</p></div>}
       <label className={unc('name')}>Nome *<input required value={f.name} onChange={(e) => set('name', e.target.value)} /></label>
       <label className={unc('producer')}>Produttore<input value={f.producer} onChange={(e) => set('producer', e.target.value)} /></label>
