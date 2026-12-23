@@ -1,11 +1,16 @@
 {
-  // Cantinero su Cloudflare Workers: SPA (static assets) + API Sommelier AI opzionale.
+  // Cantinero su Cloudflare Workers: SPA (static assets) + API Sommelier AI.
   // Deploy: Workers Builds collegato al repo GitHub (vedi README).
-  // Variabili VITE_* pubbliche in Workers Builds; AI_API_KEY solo come Secret.
+  // Workers AI usa il binding AI: nessuna chiave IA da trasferire o custodire.
+  // Variabili VITE_* pubbliche in Workers Builds; eventuali provider esterni
+  // restano configurabili solo con Secret Cloudflare.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "cantinero",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
+  "ai": {
+    "binding": "AI"
+  },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

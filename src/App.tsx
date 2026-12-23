@@ -476,7 +476,7 @@ function Degusta({ wines, tastings, initialWineId, onSave }: { wines: Wine[]; ta
       })
       const data = await res.json().catch(() => ({}))
       if (res.ok && data.summary) { setSummaryOverride(data.summary); setAiNote('Scheda narrativa rifinita dal Sommelier AI.') }
-      else setAiNote('Sommelier AI non configurato su Cloudflare (Secret AI_API_KEY oppure MODEL_API_KEY): resta guida e scheda locale, già complete.')
+      else setAiNote(data.error ? `Sommelier AI non riuscito: ${data.error}. Resta guida e scheda locale, già complete.` : 'Sommelier AI non riuscito: resta guida e scheda locale, già complete.')
     } catch { setAiNote('API non raggiungibile in locale/demo: resta la scheda locale, già completa.') }
     finally { setAiBusy(false) }
   }
@@ -750,7 +750,7 @@ function MaintenanceSection({ state, canEdit, onOpen, onPhoto, onEditWine, onSav
       const res = await fetch('/api/sommelier', { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ mode: 'maintenance', maintenance: { healthScore: report.healthScore, counts: report.counts, alerts: report.alerts.slice(0, 30) } }) })
       const data = await res.json().catch(() => ({}))
-      setAiText(res.ok && data.summary ? data.summary : 'AI non configurata (Secret AI_API_KEY oppure MODEL_API_KEY): restano gli alert locali trasparenti qui sotto.')
+      setAiText(res.ok && data.summary ? data.summary : data.error ? `Suggerimenti AI non riusciti: ${data.error}. Restano gli alert locali trasparenti qui sotto.` : 'Suggerimenti AI non riusciti: restano gli alert locali trasparenti qui sotto.')
     } catch { setAiText('API non raggiungibile in locale/demo: restano gli alert locali trasparenti qui sotto.') }
     finally { setAiBusy(false) }
   }

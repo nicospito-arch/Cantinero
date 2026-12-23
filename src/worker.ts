@@ -1,20 +1,17 @@
 /**
- * Worker Cantinero: serve la SPA (static assets) e l'API opzionale Sommelier AI.
- * La chiave IA vive SOLO come secret Cloudflare (AI_API_KEY), mai nel client.
- * Senza secret l'API risponde 501 e il client usa il narratore locale.
- * Provider: endpoint OpenAI-compatibile configurabile con AI_BASE_URL / AI_MODEL.
+ * Worker Cantinero: serve la SPA (static assets) e le API Sommelier AI.
+ * In produzione usa Workers AI tramite binding `AI`, quindi senza chiavi da
+ * trasferire. Un provider esterno resta possibile solo tramite Secret
+ * Cloudflare (`AI_API_KEY` oppure `MODEL_API_KEY`), mai dal client.
  */
 import { validateImageUrl, type PhotoCandidate } from './lib/photo-core'
 import { handleAlexa } from './lib/alexa'
 import { parseScanLabel, SCAN_PROMPT } from './lib/scan-label'
 import { parsePairingAI, PAIRING_PROMPT } from './lib/pairing'
+import { hasAIProvider, runChatAI, type AIEnv } from './lib/ai-provider'
 
-interface Env {
+interface Env extends AIEnv {
   ASSETS: { fetch: (req: Request) => Promise<Response> }
-  AI_API_KEY?: string
-  AI_BASE_URL?: string
-  AI_MODEL?: string
-  MODEL_API_KEY?: string
   ALEXA_SKILL_ID?: string
   ALEXA_OWNER_EMAIL?: string
   SUPABASE_URL?: string
@@ -58,12 +55,7 @@ export default {
     const url = new URL(req.url)
     if (url.pathname === '/api/alexa' && req.method === 'POST') return handleAlexa(req, env)
     if (url.pathname === '/api/sommelier' && req.method === 'POST') {
-      const provider = env.AI_API_KEY
-        ? { key: env.AI_API_KEY, base: (env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, ''), model: env.AI_MODEL || 'gpt-4o-mini' }
-        : env.MODEL_API_KEY
-          ? { key: env.MODEL_API_KEY, base: 'https://api.meta.ai/v1', model: 'muse-spark-1.3' }
-          : null
-      if (!provider) return json({ error: 'IA non configurata: imposta Secret AI_API_KEY oppure MODEL_API_KEY. Resta il sommelier locale.' }, 501)
+      if (!hasAIProvider(env)) return json({ error: 'IA non configurata: binding Workers AI assente e nessun Secret provider. Resta il sommelier locale.' }, 501)
       let payload: { mode?: unknown; wine?: unknown; tasting?: unknown; guidance?: unknown; assessment?: unknown; maintenance?: unknown }
       try { payload = await req.json() } catch { return json({ error: 'JSON non valido' }, 400) }
       const mode = payload.mode === 'maintenance' ? 'maintenance' : 'tasting'
@@ -74,52 +66,31 @@ export default {
         ? `Manutenzione cantina: ${JSON.stringify(payload.maintenance ?? {})}`
         : `Vino: ${JSON.stringify(payload.wine ?? {})}\nDegustazione: ${JSON.stringify(payload.tasting ?? {})}\nAttese locali: ${JSON.stringify(payload.guidance ?? {})}\nValutazione locale: ${JSON.stringify(payload.assessment ?? {})}`
       try {
-        const res = await fetch(`${provider.base}/chat/completions`, {
-          method: 'POST',
-          headers: { authorization: `Bearer ${provider.key}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ model: provider.model, temperature: 0.6, max_tokens: 700,
-            messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }),
-        })
-        if (!res.ok) return json({ error: `Provider IA: HTTP ${res.status}` }, 502)
-        const data = (await res.json()) as { choices?: { message?: { content?: string } }[] }
-        const summary = data.choices?.[0]?.message?.content?.trim()
-        return summary ? json({ summary, mode }) : json({ error: 'Risposta IA vuota' }, 502)
+        const summary = await runChatAI(env, [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ], { temperature: 0.6, maxTokens: 700 })
+        return json({ summary, mode })
       } catch (e) {
         return json({ error: e instanceof Error ? `Sommelier AI non riuscito: ${e.message}` : 'Sommelier AI non riuscito' }, 502)
       }
     }
 
     if (url.pathname === '/api/scan-label' && req.method === 'POST') {
-      const provider = env.AI_API_KEY
-        ? { key: env.AI_API_KEY, base: (env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, ''), model: env.AI_MODEL || 'gpt-4o-mini' }
-        : env.MODEL_API_KEY
-          ? { key: env.MODEL_API_KEY, base: 'https://api.meta.ai/v1', model: 'muse-spark-1.3' }
-          : null
-      if (!provider) return json({ error: 'Scansione IA non configurata: imposta in Cloudflare il Secret AI_API_KEY (provider OpenAI-compatibile, opz. AI_BASE_URL/AI_MODEL) oppure MODEL_API_KEY (Meta Model API).' }, 501)
+      if (!hasAIProvider(env)) return json({ error: 'Scansione IA non configurata: binding Workers AI assente e nessun Secret provider.' }, 501)
       let payload: { image?: unknown }
       try { payload = await req.json() } catch { return json({ error: 'JSON non valido' }, 400) }
       const image = typeof payload.image === 'string' ? payload.image : ''
       if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image) || image.length > 8_000_000)
         return json({ error: 'Immagine non valida o troppo grande (max ~6 MB, JPEG/PNG/WebP).' }, 400)
       try {
-        const res = await fetch(`${provider.base}/chat/completions`, {
-          method: 'POST',
-          headers: { authorization: `Bearer ${provider.key}`, 'content-type': 'application/json' },
-          body: JSON.stringify({
-            model: provider.model, temperature: 0, max_tokens: 700,
-            messages: [
-              { role: 'system', content: SCAN_PROMPT },
-              { role: 'user', content: [
-                { type: 'text', text: 'Estrai i dati da questa etichetta di vino.' },
-                { type: 'image_url', image_url: { url: image } },
-              ] },
-            ],
-          }),
-        })
-        if (!res.ok) return json({ error: `Provider IA: HTTP ${res.status}` }, 502)
-        const data = (await res.json()) as { choices?: { message?: { content?: string } }[] }
-        const content = data.choices?.[0]?.message?.content
-        if (!content) return json({ error: 'Risposta IA vuota' }, 502)
+        const content = await runChatAI(env, [
+          { role: 'system', content: SCAN_PROMPT },
+          { role: 'user', content: [
+            { type: 'text', text: 'Estrai i dati da questa etichetta di vino.' },
+            { type: 'image_url', image_url: { url: image } },
+          ] },
+        ], { temperature: 0, maxTokens: 700 })
         return json({ result: parseScanLabel(content) })
       } catch (e) {
         return json({ error: e instanceof Error ? `Scansione non riuscita: ${e.message}` : 'Scansione non riuscita' }, 502)
@@ -128,12 +99,7 @@ export default {
 
 
     if (url.pathname === '/api/pairing' && req.method === 'POST') {
-      const provider = env.AI_API_KEY
-        ? { key: env.AI_API_KEY, base: (env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, ''), model: env.AI_MODEL || 'gpt-4o-mini' }
-        : env.MODEL_API_KEY
-          ? { key: env.MODEL_API_KEY, base: 'https://api.meta.ai/v1', model: 'muse-spark-1.3' }
-          : null
-      if (!provider) return json({ error: 'Abbinamento IA non configurato: imposta in Cloudflare il Secret AI_API_KEY (provider OpenAI-compatibile, opz. AI_BASE_URL/AI_MODEL) oppure MODEL_API_KEY (Meta Model API). Senza IA resta l\'abbinamento locale da descrizione/voce; la foto richiede l\'IA.', code: 'ai_not_configured' }, 501)
+      if (!hasAIProvider(env)) return json({ error: 'Abbinamento IA non configurato: binding Workers AI assente e nessun Secret provider. Senza IA resta l\'abbinamento locale da descrizione/voce; la foto richiede l\'IA.', code: 'ai_not_configured' }, 501)
       let payload: { text?: unknown; image?: unknown; kind?: unknown }
       try { payload = await req.json() } catch { return json({ error: 'JSON non valido' }, 400) }
       const text = typeof payload.text === 'string' ? payload.text.trim().slice(0, 2000) : ''
@@ -147,23 +113,12 @@ export default {
         : image ? 'Questa è la foto di un piatto: riconoscilo e analizzalo per l\'abbinamento.'
         : `Descrivi e analizza questo piatto per l\'abbinamento: ${text}`
       try {
-        const res = await fetch(`${provider.base}/chat/completions`, {
-          method: 'POST',
-          headers: { authorization: `Bearer ${provider.key}`, 'content-type': 'application/json' },
-          body: JSON.stringify({
-            model: provider.model, temperature: 0.2, max_tokens: 900,
-            messages: [
-              { role: 'system', content: PAIRING_PROMPT },
-              { role: 'user', content: image
-                ? [{ type: 'text', text: ask }, { type: 'image_url', image_url: { url: image } }]
-                : ask },
-            ],
-          }),
-        })
-        if (!res.ok) return json({ error: `Provider IA: HTTP ${res.status}` }, 502)
-        const data = (await res.json()) as { choices?: { message?: { content?: string } }[] }
-        const content = data.choices?.[0]?.message?.content
-        if (!content) return json({ error: 'Risposta IA vuota' }, 502)
+        const content = await runChatAI(env, [
+          { role: 'system', content: PAIRING_PROMPT },
+          { role: 'user', content: image
+            ? [{ type: 'text', text: ask }, { type: 'image_url', image_url: { url: image } }]
+            : ask },
+        ], { temperature: 0.2, maxTokens: 900 })
         try { return json({ result: parsePairingAI(content) }) }
         catch (e) { return json({ error: e instanceof Error ? e.message : 'Analisi IA non leggibile' }, 422) }
       } catch (e) {
