@@ -88,7 +88,7 @@ create policy wine_catalog_insert_own on public.wine_catalog
 drop policy if exists wine_catalog_update_own on public.wine_catalog;
 create policy wine_catalog_update_own on public.wine_catalog
   for update to authenticated using (created_by = auth.uid()) with check (created_by = auth.uid());
-grant select, insert, update on public.wine_catalog to authenticated;
+grant select, insert, update, delete on public.wine_catalog to authenticated;
 
 drop function if exists public.search_wine_catalog(text, int);
 create or replace function public.search_wine_catalog(query_text text, max_results int default 6)
