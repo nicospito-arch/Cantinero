@@ -136,3 +136,9 @@ input[type=range] { accent-color:var(--accent); }
 .cellar-switch{display:flex;align-items:center;gap:10px;margin:10px 0;font-weight:600}
 .cellar-switch select{flex:1}
 .row.wrap{flex-wrap:wrap}
+.ai-guidance { background:linear-gradient(145deg,#2b1d26,#21181d); border:1px solid var(--gold); border-radius:14px; padding:12px 14px; margin:12px 0; }
+.ai-guidance p { line-height:1.45; } .ai-guidance ul { margin:8px 0 0; padding-left:18px; color:var(--muted); }
+.chip.expected { border-style:dashed; color:var(--gold); }
+.assessment { border-top:1px solid #4a3540; margin-top:10px; padding-top:8px; }
+.maintenance-hero { margin:14px 0; }
+.alert-alta { border-left:4px solid var(--red); } .alert-media { border-left:4px solid #e0a458; } .alert-bassa { border-left:4px solid var(--gold); }
