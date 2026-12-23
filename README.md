@@ -135,8 +135,7 @@ e raggruppa per stato; «Cantina» filtra per stato e ordina per urgenza/valore/
 Spunti da Vivino/Oeni adattati a un'app personale senza database esterno: voto
 personale per referenza, profilo di gusto dalle proprie degustazioni (aromi, tipologie,
 regioni, tasso di riacquisto), abbinamenti con prima scelta del sommelier, statistiche
-per stato/tipologia/regione, wishlist, valore con copertura dichiarata. Scansione
-etichetta e rating community richiederebbero un database esterno: non inclusi.
+per stato/tipologia/regione, wishlist, valore con copertura dichiarata. Rating community richiederebbe un database esterno: non incluso.
 
 La **degustazione Sommelier** è un percorso guidato in 5 passi (Preparazione, Vista,
 Olfatto con ruota degli aromi per famiglie AIS, Gusto, Finale) con scale AIS a chip,
@@ -196,3 +195,26 @@ Cantinero», «che bottiglia apro stasera», «cosa apro con la tagliata»,
 Configurazione passo passo in `alexa/README.md`: servono Secret Cloudflare
 `SUPABASE_SERVICE_ROLE_KEY`, variabili `SUPABASE_URL`, `ALEXA_OWNER_EMAIL`,
 `ALEXA_SKILL_ID`. V1 privata a owner singolo, niente account linking.
+
+## Scansione etichetta AI
+
+In **Cantina** (o dall'header) **«📷 Scansiona etichetta»**: fotocamera
+(`capture="environment"`) o galleria, anteprima, ridimensionamento client a
+max 1600px JPEG. Il Worker `POST /api/scan-label` invia l'immagine a un
+modello vision e restituisce JSON validato (nome, produttore, annata,
+tipologia, regione, denominazione, vitigni, alcol, formato, confidenza):
+campi illeggibili = `null`, mai inventati. Il form nuova bottiglia si
+precompila evidenziando in giallo i campi incerti; l'utente conferma o
+corregge prima di salvare. Facoltativo: la foto scansionata viene salvata
+come foto bottiglia, con scontornamento opzionale.
+
+**Configurazione secret Cloudflare** (Settings → Variables and Secrets),
+una delle due opzioni, nessuna chiave nel repo o nel client:
+
+- `AI_API_KEY` — provider OpenAI-compatibile con vision (facoltativi
+  `AI_BASE_URL`, `AI_MODEL`; default OpenAI `gpt-4o-mini`), oppure
+- `MODEL_API_KEY` — Meta Model API (`https://api.meta.ai/v1`, modello
+  `muse-spark-1.3`), usato come fallback se `AI_API_KEY` manca.
+
+Senza secret l'endpoint risponde 501 con istruzioni e la scansione mostra
+l'errore in app; aggiunta manuale resta sempre disponibile.
