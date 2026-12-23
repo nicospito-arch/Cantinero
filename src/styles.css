@@ -691,3 +691,10 @@ label.uncertain { color: var(--amber); }
   .manual-wine-card { align-items: flex-start; flex-direction: column; }
   .manual-wine-button { width: 100%; }
 }
+
+
+.wine-candidate-source {
+  align-self: flex-start; padding: 4px 8px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent-strong);
+  font-size: .76rem; font-weight: 700;
+}
