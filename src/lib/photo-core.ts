@@ -123,3 +123,18 @@ export function parseBraveImageResults(html: string): PhotoCandidate[] {
   }
   return out
 }
+
+/** True se la foto è già scontornata: bordi in gran parte trasparenti. */
+export function hasTransparentBorder(data: Uint8ClampedArray, width: number, height: number): boolean {
+  if (width < 4 || height < 4) return false
+  let border = 0, borderTransparent = 0, transparent = 0
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const alpha = data[(y * width + x) * 4 + 3]
+    if (alpha < 16) transparent++
+    if (x === 0 || y === 0 || x === width - 1 || y === height - 1) {
+      border++
+      if (alpha < 16) borderTransparent++
+    }
+  }
+  return borderTransparent / border > 0.65 && transparent / (width * height) > 0.08
+}
