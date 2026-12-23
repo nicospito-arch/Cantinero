@@ -196,3 +196,23 @@ Cantinero», «che bottiglia apro stasera», «cosa apro con la tagliata»,
 Configurazione passo passo in `alexa/README.md`: servono Secret Cloudflare
 `SUPABASE_SERVICE_ROLE_KEY`, variabili `SUPABASE_URL`, `ALEXA_OWNER_EMAIL`,
 `ALEXA_SKILL_ID`. V1 privata a owner singolo, niente account linking.
+
+## Aggiungi bottiglie con la voce
+
+In **Cantina** (o dall'header) **«🎙️ Aggiungi con la voce»**: Web Speech API
+(`SpeechRecognition`, it-IT) con trascrizione live, poi parser italiano locale
+(`src/lib/voice-add.ts`, nessuna rete/IA) che estrae nome, cantina/produttore
+(«cantina X», «di X»), annata, quantità anche a parole («due bottiglie»),
+tipologia, denominazione nota, formato (magnum, 375 ml), prezzo («pagata 20
+euro») e posizione («posto 12»), con confidenza per campo. Esempi: «Aggiungi
+Barolo 2019 cantina Fontanafredda due bottiglie», «Metti in cantina Ribolla
+Gialla Villa Folini 2023». L'anteprima è modificabile e niente viene salvato
+finché non confermi nella scheda bottiglia; se manca il nome, l'app chiede un
+chiarimento.
+
+**Limiti browser:** il riconoscimento vocale dipende dal browser (Chrome/Edge
+desktop e Android in genere sì, Safari iPhone in genere no) e richiede il
+permesso microfono e una connessione per il servizio vocale del browser. Dove
+non è supportato, la stessa frase si scrive o incolla nel campo testo e il
+parser è identico. Anche Alexa è allineata: «aggiungi due bottiglie di Barolo
+2019 cantina Fontanafredda» (slot nome/cantina/annata/quantità).

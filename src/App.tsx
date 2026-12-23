@@ -10,6 +10,8 @@ import { isDemoMode } from './lib/supabase'
 import { phaseAfterLoad, type AppPhase } from './lib/auth-state'
 import type { CellarState, Tasting, Wine, Wish } from './lib/types'
 import { PhotoFinder } from './PhotoFinder'
+import { VoiceAdd } from './VoiceAdd'
+import { wineFromVoice, type VoiceDraft } from './lib/voice-add'
 import { ROLE_LABEL, inviteError, inviteText, permissions, type Collaborator, type GuestRole, type PendingInvite } from './lib/collaborators'
 
 type Tab = 'oggi' | 'cantina' | 'degusta' | 'abbinamenti' | 'altro'
@@ -43,6 +45,7 @@ export default function App() {
   const [editing, setEditing] = useState<Wine | null>(null)
   const [tasteWineId, setTasteWineId] = useState('')
   const [photoWine, setPhotoWine] = useState<Wine | null>(null)
+  const [voicing, setVoicing] = useState(false)
 
   const loadingRef = useRef(false)
   const reload = useCallback(async () => {
@@ -106,7 +109,7 @@ export default function App() {
           <h1>Cantinero</h1>
           <p>{s.bottles} bottiglie · {s.references} referenze · valore {eur(s.totalValueCents)} su {s.valuedBottles} valutate</p>
         </div>
-        {perms.canEdit && <button className="primary" onClick={() => setEditing(blankWine())}>+ Bottiglia</button>}
+        {perms.canEdit && <div className="row"><button onClick={() => setVoicing(true)}>🎙️ Aggiungi con la voce</button><button className="primary" onClick={() => setEditing(blankWine())}>+ Bottiglia</button></div>}
       </header>
       {!isDemoMode && store.cellars.length > 1 && (
         <label className="cellar-switch">Cantina
@@ -121,7 +124,7 @@ export default function App() {
 
       <main>
         {tab === 'oggi' && <Oggi state={state} canEdit={perms.canEdit} onOpen={setSelected} onTaste={(w) => { setTasteWineId(w.id); setTab('degusta') }} />}
-        {tab === 'cantina' && <Cantina wines={state.wines} tastings={state.tastings} onOpen={setSelected} />}
+        {tab === 'cantina' && <Cantina wines={state.wines} tastings={state.tastings} canEdit={perms.canEdit} onOpen={setSelected} onVoice={() => setVoicing(true)} />}
         {tab === 'degusta' && !perms.canEdit && (
           <section><h2>🍷 Degustazioni</h2><p className="banner">Sola lettura: puoi leggere lo storico, ma non salvare nuove degustazioni in questa cantina.</p>
           {state.tastings.length === 0 ? <p className="muted">Ancora nessuna degustazione.</p> : state.tastings.map((t) => <TastingRow key={t.id} t={t} />)}</section>
@@ -157,6 +160,9 @@ export default function App() {
       )}
       {photoWine && <PhotoFinder wine={photoWine} onClose={() => setPhotoWine(null)} onSaved={(w) => {
         setState((st) => st && ({ ...st, wines: st.wines.map((x) => x.id === w.id ? w : x) })); setSelected(w)
+      }} />}
+      {voicing && <VoiceAdd onClose={() => setVoicing(false)} onConfirm={(d: VoiceDraft) => {
+        setVoicing(false); setEditing(wineFromVoice(blankWine(), d))
       }} />}
       {editing && <WineForm wine={editing} onClose={() => setEditing(null)} onSave={saveWine} />}
     </div>
@@ -231,7 +237,7 @@ function WineCard({ wine, tastings, onOpen }: { wine: Wine; tastings?: Tasting[]
   )
 }
 
-function Cantina({ wines, tastings, onOpen }: { wines: Wine[]; tastings: Tasting[]; onOpen: (w: Wine) => void }) {
+function Cantina({ wines, tastings, canEdit, onOpen, onVoice }: { wines: Wine[]; tastings: Tasting[]; canEdit: boolean; onOpen: (w: Wine) => void; onVoice: () => void }) {
   const [q, setQ] = useState('')
   const [type, setType] = useState('tutti')
   const [stateFilter, setStateFilter] = useState('tutti')
@@ -249,6 +255,7 @@ function Cantina({ wines, tastings, onOpen }: { wines: Wine[]; tastings: Tasting
   return (
     <section>
       <h2>Cantina</h2>
+      {canEdit && <p><button className="primary" onClick={onVoice}>🎙️ Aggiungi con la voce</button></p>}
       <div className="filters">
         <input type="search" placeholder="Cerca vino, produttore, regione, posto…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>

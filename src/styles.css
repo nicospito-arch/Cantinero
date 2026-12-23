@@ -136,3 +136,10 @@ input[type=range] { accent-color:var(--accent); }
 .cellar-switch{display:flex;align-items:center;gap:10px;margin:10px 0;font-weight:600}
 .cellar-switch select{flex:1}
 .row.wrap{flex-wrap:wrap}
+
+/* Inserimento a voce */
+.voice-sheet { z-index: 40; }
+.voice-mic.listening { background: var(--red); border-color: var(--red); animation: voice-pulse 1.2s ease-in-out infinite; }
+@keyframes voice-pulse { 50% { filter: brightness(1.25); } }
+.voice-interim { color: var(--gold); font-style: italic; }
+.voice-conf { color: var(--gold); font-size: .78rem; font-weight: 700; }
