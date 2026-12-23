@@ -71,13 +71,13 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
   return (
     <div className="sheet" role="dialog" aria-label="Scansiona etichetta">
       <button className="close" onClick={onClose} aria-label="Chiudi">×</button>
-      <h2>📷 Scansiona etichetta</h2>
+      <h2>Scansiona etichetta</h2>
       <p className="muted">Fotografa l’etichetta frontale, dritta e ben illuminata. L’IA precompila la scheda: controlli e correggi tu prima di salvare.</p>
       <div className="row">
-        <label className="file-btn primary">📷 Fotocamera
+        <label className="file-btn primary">Fotocamera
           <input type="file" accept="image/*" capture="environment" hidden onChange={(e) => void pick(e.target.files?.[0])} />
         </label>
-        <label className="file-btn">🖼️ Galleria
+        <label className="file-btn">Galleria
           <input type="file" accept="image/*" hidden onChange={(e) => void pick(e.target.files?.[0])} />
         </label>
       </div>
@@ -88,7 +88,7 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
       </>}
       {busy && <p className="banner">{busy}</p>}
       {error && <p className="banner error">{error}</p>}
-      {preview && <button className="primary big" disabled={!!busy} onClick={() => void scan()}>✨ Identifica bottiglia</button>}
+      {preview && <button className="primary big" disabled={!!busy} onClick={() => void scan()}>Identifica bottiglia</button>}
     </div>
   )
 }
