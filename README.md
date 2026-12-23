@@ -314,3 +314,35 @@ Il risultato mostra sempre **due consigli distinti**:
 Con un menù multiplo il consiglio parte dalla portata principale e i
 piatti estratti diventano chip selezionabili per ricalcolare l'abbinamento
 sulle altre portate.
+
+## Catalogo vini Cantinero
+
+La scansione e la ricerca testuale interrogano prima il catalogo locale
+`wine_catalog` in Supabase (ricerca fuzzy con `pg_trgm`), poi il web se il
+catalogo non ha candidati abbastanza affidabili. Ogni bottiglia confermata
+dall'utente alimenta il catalogo tramite `learn_wine_catalog`, con conteggio
+delle conferme: è il meccanismo con cui Cantinero costruisce nel tempo un
+database simile a Oeni, partendo dai vini realmente incontrati.
+
+Installazione/migrazione:
+
+1. Esegui `supabase/schema.sql` in Supabase Dashboard → SQL Editor.
+2. Esegui in ordine `supabase/catalog-seed-1.sql`, `catalog-seed-2.sql`, `catalog-seed-3.sql` e `catalog-seed-4.sql` nello stesso SQL Editor.
+3. Ricarica Cantinero e prova la ricerca "i crinali primitivo di manduria":
+   i candidati con badge "Catalogo" arrivano dal database locale.
+
+Il seed iniziale contiene vini venduti in Italia da
+[Open Food Facts](https://world.openfoodfacts.org/): database sotto
+[Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/1-0/),
+contenuti sotto Database Contents License e immagini sotto
+[CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+Attribuzione: © Open Food Facts contributors.
+
+Per rigenerare o allargare il seed (per esempio Francia, Spagna, Germania):
+
+```bash
+node scripts/import-openfoodfacts.mjs italy france spain germany
+```
+
+poi riesegui i file `supabase/catalog-seed-*.sql` generati. L'import è idempotente e non azzera
+le conferme accumulate dagli utenti.

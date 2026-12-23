@@ -17,6 +17,7 @@ import { Icon } from './Icon'
 import { InstallPrompt, UpdateBanner } from './InstallPrompt'
 import { wineFromVoice, type VoiceDraft } from './lib/voice-add'
 import { wineFromScan, type ScanLabelResult } from './lib/scan-label'
+import type { WineCandidate } from './lib/wine-candidates'
 import { finalAssessment, tastingGuidance, type TastingStep } from './lib/ai-guidance'
 import { maintenanceReport, weeklySummary, type MaintenanceAlert } from './lib/maintenance'
 import { ROLE_LABEL, inviteError, inviteText, permissions, type Collaborator, type GuestRole, type PendingInvite } from './lib/collaborators'
@@ -56,6 +57,7 @@ export default function App() {
   const [voicing, setVoicing] = useState(false)
   const [scanInfo, setScanInfo] = useState<{ result: ScanLabelResult; preview: string } | null>(null)
   const [pendingPhoto, setPendingPhoto] = useState<Blob | null>(null)
+  const [pendingCatalog, setPendingCatalog] = useState<WineCandidate | null | undefined>(undefined)
 
   const loadingRef = useRef(false)
   const reload = useCallback(async () => {
@@ -108,6 +110,10 @@ export default function App() {
   const saveWine = async (w: Wine) => {
     let saved = await store.saveWine(w)
     if (pendingPhoto) { try { saved = await store.saveWinePhoto(saved, pendingPhoto) } catch { /* scheda salvata, foto riprovabile da Trova foto */ } setPendingPhoto(null); setScanInfo(null) }
+    if (pendingCatalog !== undefined) {
+      try { await store.learnCatalog(saved, pendingCatalog) } catch { /* catalogo: apprendimento best effort, scheda già salvata */ }
+      setPendingCatalog(undefined)
+    }
     setState((st) => st && ({ ...st, wines: st.wines.some((x) => x.id === w.id) ? st.wines.map((x) => x.id === w.id ? saved : x) : [...st.wines, saved] }))
     setEditing(null); setSelected(saved)
   }
@@ -120,7 +126,7 @@ export default function App() {
           <h1>Cantinero</h1>
           <p>{s.bottles} bottiglie · {s.references} referenze · valore {eur(s.totalValueCents)} su {s.valuedBottles} valutate</p>
         </div>
-        {perms.canEdit && <div className="row header-actions"><InstallPrompt compact /><button onClick={() => setVoicing(true)}><Icon name="mic" /> Voce</button><button onClick={() => setScanning(true)}><Icon name="camera" /> Etichetta</button><button className="primary" onClick={() => { setScanInfo(null); setPendingPhoto(null); setEditing(blankWine()) }}><Icon name="plus" /> Bottiglia</button></div>}
+        {perms.canEdit && <div className="row header-actions"><InstallPrompt compact /><button onClick={() => setVoicing(true)}><Icon name="mic" /> Voce</button><button onClick={() => setScanning(true)}><Icon name="camera" /> Etichetta</button><button className="primary" onClick={() => { setScanInfo(null); setPendingPhoto(null); setPendingCatalog(undefined); setEditing(blankWine()) }}><Icon name="plus" /> Bottiglia</button></div>}
       </header>
       <UpdateBanner />
       {!isDemoMode && store.cellars.length > 1 && (
@@ -176,13 +182,13 @@ export default function App() {
         setState((st) => st && ({ ...st, wines: st.wines.map((x) => x.id === w.id ? w : x) })); setSelected(w)
       }} />}
       {scanning && <LabelScanner onClose={() => setScanning(false)} onResult={(d: ScanDraft) => {
-        setScanning(false); setScanInfo({ result: d.result, preview: d.preview }); setPendingPhoto(d.photo)
+        setScanning(false); setScanInfo({ result: d.result, preview: d.preview }); setPendingPhoto(d.photo); setPendingCatalog(d.catalog ?? null)
         setEditing(wineFromScan(blankWine(), d.result))
       }} />}
       {voicing && <VoiceAdd onClose={() => setVoicing(false)} onConfirm={(d: VoiceDraft) => {
-        setVoicing(false); setScanInfo(null); setPendingPhoto(null); setEditing(wineFromVoice(blankWine(), d))
+        setVoicing(false); setScanInfo(null); setPendingPhoto(null); setPendingCatalog(undefined); setEditing(wineFromVoice(blankWine(), d))
       }} />}
-      {editing && <WineForm wine={editing} scanInfo={scanInfo} onClose={() => { setEditing(null); setScanInfo(null); setPendingPhoto(null) }} onSave={saveWine} />}
+      {editing && <WineForm wine={editing} scanInfo={scanInfo} onClose={() => { setEditing(null); setScanInfo(null); setPendingPhoto(null); setPendingCatalog(undefined) }} onSave={saveWine} />}
     </div>
   )
 }

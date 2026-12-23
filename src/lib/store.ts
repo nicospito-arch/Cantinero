@@ -3,6 +3,8 @@ import { AuthRequiredError } from './auth-state'
 import { SEED_WINES } from './seed'
 import type { CellarState, Tasting, Wine, Wish } from './types'
 import { cellarLabel, normalizeEmail, type CellarAccess, type CellarRole, type Collaborator, type GuestRole, type PendingInvite } from './collaborators'
+import { catalogRowToCandidate, catalogSearchText, normalizeCatalogText, wineToCatalogPayload, type CatalogRow } from './wine-catalog'
+import type { WineCandidate } from './wine-candidates'
 
 const LS_KEY = 'cantinero-state-v1'
 
@@ -58,6 +60,8 @@ export interface Store {
   setInviteRole(id: string, role: GuestRole): Promise<void>
   revokeInvite(id: string): Promise<void>
   load(): Promise<CellarState>
+  searchCatalog(query: string): Promise<WineCandidate[]>
+  learnCatalog(wine: Wine, candidate?: WineCandidate | null): Promise<void>
   saveWine(w: Wine): Promise<Wine>
   deleteWine(id: string): Promise<void>
   saveWinePhoto(wine: Wine, png: Blob): Promise<Wine>
@@ -89,6 +93,30 @@ class DemoStore implements Store {
   async revokeInvite(): Promise<void> { throw new Error('Modalità demo.') }
   private state = demoState()
   async load() { return this.state }
+  async searchCatalog(query: string): Promise<WineCandidate[]> {
+    const q = normalizeCatalogText(query)
+    if (q.length < 3) return []
+    const tokens = q.split(' ').filter((t) => t.length > 2)
+    return this.state.wines
+      .map((wine) => {
+        const haystack = catalogSearchText([wine.producer, wine.name, wine.denomination, wine.region, wine.grapes])
+        const hits = tokens.filter((token) => haystack.includes(token)).length
+        const score = tokens.length ? hits / tokens.length : 0
+        return { wine, score }
+      })
+      .filter(({ score }) => score >= 0.34)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6)
+      .map(({ wine, score }) => ({
+        id: `catalog-demo-${wine.id}`, catalogId: wine.id, name: wine.name,
+        producer: wine.producer || null, vintage: wine.vintage,
+        denomination: wine.denomination || null, region: wine.region || null,
+        formatMl: wine.formatMl, confidence: Math.min(0.98, 0.55 + score * 0.43),
+        photoUrl: wine.photoUrl ?? null, thumbnailUrl: wine.photoUrl ?? null,
+        source: 'Catalogo Cantinero', reason: 'Già presente nella tua cantina.', exactLabel: score >= 0.9,
+      }))
+  }
+  async learnCatalog(): Promise<void> { /* demo: la bottiglia salvata è già il catalogo locale */ }
   private commit() { saveDemo(this.state); return this.state }
   async saveWine(w: Wine) {
     const i = this.state.wines.findIndex((x) => x.id === w.id)
@@ -256,6 +284,24 @@ class SupabaseStore implements Store {
         id: r.id, name: r.name, producer: r.producer ?? '', vintage: r.vintage, notes: r.notes ?? '',
       })),
     }
+  }
+
+  async searchCatalog(query: string): Promise<WineCandidate[]> {
+    const q = query.trim()
+    if (q.length < 3) return []
+    const { data, error } = await supabase!.rpc('search_wine_catalog', { query_text: q, max_results: 6 })
+    if (error) {
+      // Prima della migrazione catalogo l'app continua con la ricerca web.
+      if (/search_wine_catalog|wine_catalog|function|schema cache/i.test(error.message)) return []
+      throw error
+    }
+    return ((data ?? []) as CatalogRow[]).map(catalogRowToCandidate)
+  }
+
+  async learnCatalog(wine: Wine, candidate?: WineCandidate | null): Promise<void> {
+    await this.requireUser()
+    const { error } = await supabase!.rpc('learn_wine_catalog', { payload: wineToCatalogPayload(wine, candidate) })
+    if (error && !/learn_wine_catalog|wine_catalog|function|schema cache/i.test(error.message)) throw error
   }
 
   async saveWine(w: Wine): Promise<Wine> {

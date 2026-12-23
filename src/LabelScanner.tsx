@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { contentBounds, removeBackgroundPixels } from './lib/photo-core'
 import type { ScanLabelResult } from './lib/scan-label'
-import { mergeCandidateIntoScan, type WineCandidate } from './lib/wine-candidates'
+import { exactCandidate, mergeCandidateIntoScan, type WineCandidate } from './lib/wine-candidates'
+import { mergeCatalogAndWebCandidates } from './lib/wine-catalog'
+import { store } from './lib/store'
 
-export interface ScanDraft { result: ScanLabelResult; photo: Blob | null; preview: string }
+export interface ScanDraft { result: ScanLabelResult; photo: Blob | null; preview: string; catalog?: WineCandidate | null }
 
 type PhotoMode = 'cutout' | 'original' | 'none'
 type Phase = 'camera' | 'identifying' | 'candidates' | 'review'
@@ -134,13 +136,31 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
     try {
       const image = canvas.toDataURL('image/jpeg', 0.85)
       const res = await fetch('/api/scan-label', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ image }),
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ image, includeCandidates: false }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Scansione non riuscita')
-      setScanResult(data.result as ScanLabelResult)
-      setCandidates(Array.isArray(data.candidates) ? data.candidates as WineCandidate[] : [])
-      setQuery(typeof data.query === 'string' ? data.query : '')
+      const result = data.result as ScanLabelResult
+      const nextQuery = typeof data.query === 'string' ? data.query : ''
+      setScanResult(result)
+      setQuery(nextQuery)
+      setBusy('Cerco nel catalogo Cantinero…')
+      const local = await store.searchCatalog(nextQuery).catch(() => [] as WineCandidate[])
+      let merged = local
+      if (!local.length || local[0].confidence < 0.9 || local.length < 3) {
+        setBusy('Ordino i candidati per confidenza…')
+        const webRes = await fetch('/api/wine-candidates', {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: nextQuery }),
+        }).catch(() => null)
+        const webData = webRes ? await webRes.json().catch(() => ({})) : {}
+        const web = Array.isArray(webData.candidates) ? webData.candidates as WineCandidate[] : []
+        merged = mergeCatalogAndWebCandidates(local, web)
+      }
+      if (!merged.length) {
+        const exact = exactCandidate(result)
+        if (exact) merged = [exact]
+      }
+      setCandidates(merged)
       setPhase('candidates')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Scansione non riuscita')
@@ -188,14 +208,22 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
   const searchCandidates = async () => {
     const q = query.trim()
     if (q.length < 3) { setError('Scrivi almeno produttore o nome del vino.'); return }
-    setBusy('Cerco i candidati…'); setError('')
+    setBusy('Cerco nel catalogo Cantinero…'); setError('')
     try {
+      const local = await store.searchCatalog(q).catch(() => [] as WineCandidate[])
+      if (local.length >= 3 && local[0].confidence >= 0.9) {
+        setCandidates(local)
+        setPhase('candidates')
+        return
+      }
+      setBusy('Cerco anche sul web…')
       const res = await fetch('/api/wine-candidates', {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: q }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Ricerca non riuscita')
-      setCandidates(Array.isArray(data.candidates) ? data.candidates as WineCandidate[] : [])
+      const web = Array.isArray(data.candidates) ? data.candidates as WineCandidate[] : []
+      setCandidates(mergeCatalogAndWebCandidates(local, web))
       setPhase('candidates')
     } catch (e) { setError(e instanceof Error ? e.message : 'Ricerca non riuscita') }
     finally { setBusy('') }
@@ -226,7 +254,7 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
       if (!photo) photo = await userPhoto()
       const base = scanResult ?? blankScan(query)
       stopCamera()
-      onResult({ result: mergeCandidateIntoScan(base, candidate), photo, preview: shown || candidate.thumbnailUrl || '' })
+      onResult({ result: mergeCandidateIntoScan(base, candidate), photo, preview: shown || candidate.thumbnailUrl || '', catalog: candidate })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Non riesco a preparare la scheda.')
       setBusy('')
@@ -238,7 +266,7 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
     try {
       const photo = await userPhoto()
       stopCamera()
-      onResult({ result: scanResult ?? blankScan(query), photo, preview })
+      onResult({ result: scanResult ?? blankScan(query), photo, preview, catalog: null })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Non riesco a preparare la scheda.')
       setBusy('')
@@ -376,6 +404,7 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
                       {[candidate.denomination, candidate.region].filter(Boolean).join(' · ') || 'Denominazione da verificare'}
                     </span>
                     {candidate.reason && <span className="wine-candidate-reason">{candidate.reason}</span>}
+                    {candidate.source && <span className="wine-candidate-source">{candidate.source}</span>}
                     <span className="wine-candidate-bottom">
                       <span className="confidence-bar"><i style={{ width: `${Math.round(candidate.confidence * 100)}%` }} /></span>
                       <span>{candidate.formatMl ? `${Math.round(candidate.formatMl / 10)}cl` : '75cl'}</span>
