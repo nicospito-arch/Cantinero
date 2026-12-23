@@ -449,7 +449,7 @@ function WineForm({ wine, scanInfo, onClose, onSave }: { wine: Wine; scanInfo?: 
 
 /* ---------- Degustazione Sommelier AI ---------- */
 
-const STEPS = ['Preparazione', 'Vista', 'Olfatto', 'Gusto', 'Finale'] as const
+const STEPS = ['Prepara', 'Vista', 'Olfatto', 'Gusto', 'Finale'] as const
 
 function Degusta({ wines, tastings, initialWineId, onSave }: { wines: Wine[]; tastings: Tasting[]; initialWineId: string; onSave: (t: Tasting, wine: Wine | null) => Promise<void> }) {
   const [wineId, setWineId] = useState(initialWineId)

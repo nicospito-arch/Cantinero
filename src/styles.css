@@ -347,7 +347,7 @@ button.google { background: var(--surface); border-color: var(--border); color: 
 .steps::-webkit-scrollbar { display: none; }
 .steps li { flex: 1 1 0; min-width: 0; }
 .step {
-  width: 100%; border-radius: 999px; padding: 10px 6px; font-size: .82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  width: 100%; border-radius: 999px; padding: 10px 3px; font-size: .78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   color: var(--muted); background: transparent; border-color: transparent; box-shadow: none;
 }
 .step.on { background: var(--surface); color: var(--text); font-weight: 650; box-shadow: 0 1px 4px rgba(60, 42, 28, .10); }
