@@ -45,8 +45,25 @@ alter table public.wine_catalog add column if not exists aliases text[] not null
 alter table public.wine_catalog add column if not exists quality int not null default 50 check (quality between 0 and 100);
 alter table public.wine_catalog add column if not exists confirmations int not null default 0 check (confirmations >= 0);
 alter table public.wine_catalog add column if not exists created_by uuid references auth.users (id) on delete set null;
-create unique index if not exists wine_catalog_source_uidx on public.wine_catalog (source, source_id);
+-- Indici legacy troppo restrittivi per il catalogo multi-vintage.
+drop index if exists public.wine_catalog_name_producer_uidx;
+drop index if exists public.wine_catalog_source_uidx;
+create unique index if not exists wine_catalog_source_source_id_uidx on public.wine_catalog (source, source_id);
 notify pgrst, 'reload schema';
+
+
+-- Se search_text era una colonna generata (schema legacy), rendila normale:
+-- l'app la mantiene aggiornata a ogni import/conferma.
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'wine_catalog'
+      and column_name = 'search_text' and is_generated = 'ALWAYS'
+  ) then
+    alter table public.wine_catalog alter column search_text drop expression;
+  end if;
+end $$;
 
 create unique index if not exists wine_catalog_barcode_uidx
   on public.wine_catalog (barcode) where barcode is not null and barcode <> '';
@@ -73,6 +90,7 @@ create policy wine_catalog_update_own on public.wine_catalog
   for update to authenticated using (created_by = auth.uid()) with check (created_by = auth.uid());
 grant select, insert, update on public.wine_catalog to authenticated;
 
+drop function if exists public.search_wine_catalog(text, int);
 create or replace function public.search_wine_catalog(query_text text, max_results int default 6)
 returns table (
   id uuid, source text, source_id text, barcode text, name text, producer text,
@@ -80,7 +98,7 @@ returns table (
   format_ml int, alcohol numeric, image_url text, source_url text,
   aliases text[], quality int, confirmations int, score double precision
 )
-language sql stable security invoker set search_path = public as $$
+language sql stable security invoker set search_path = public, extensions as $$
   with q as (
     select lower(regexp_replace(coalesce(query_text, ''), '[^[:alnum:]]+', ' ', 'g')) as text
   ), scored as (
@@ -108,9 +126,10 @@ $$;
 revoke all on function public.search_wine_catalog(text, int) from public, anon;
 grant execute on function public.search_wine_catalog(text, int) to authenticated;
 
+drop function if exists public.learn_wine_catalog(jsonb);
 create or replace function public.learn_wine_catalog(payload jsonb)
 returns uuid
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   me uuid := auth.uid();
   catalog_id uuid;
