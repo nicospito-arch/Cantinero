@@ -4,10 +4,12 @@
  * trasferire. Un provider esterno resta possibile solo tramite Secret
  * Cloudflare (`AI_API_KEY` oppure `MODEL_API_KEY`), mai dal client.
  */
-import { validateImageUrl, type PhotoCandidate } from './lib/photo-core'
+import { parseBraveImageResults, validateImageUrl, type PhotoCandidate } from './lib/photo-core'
 import { handleAlexa } from './lib/alexa'
 import { parseScanLabel, SCAN_PROMPT } from './lib/scan-label'
 import { parsePairingAI, PAIRING_PROMPT } from './lib/pairing'
+import { CANDIDATES_PROMPT, candidateQuery, fallbackWineCandidates, parseWineCandidates, type WineCandidate } from './lib/wine-candidates'
+import type { ScanLabelResult } from './lib/scan-label'
 import { hasAIProvider, runChatAI, type AIEnv } from './lib/ai-provider'
 
 interface Env extends AIEnv {
@@ -25,8 +27,13 @@ const json = (body: unknown, status = 200) =>
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126 Safari/537.36'
 async function fetchTimeout(url: string, ms = 9000): Promise<Response> {
   const c = new AbortController(); const t = setTimeout(() => c.abort(), ms)
-  try { return await fetch(url, { headers: { 'user-agent': UA, accept: '*/*' }, signal: c.signal, redirect: 'follow' }) }
+  try { return await fetch(url, { headers: { 'user-agent': UA, accept: '*/*', 'accept-language': 'it-IT,it;q=0.9,en;q=0.6' }, signal: c.signal, redirect: 'follow' }) }
   finally { clearTimeout(t) }
+}
+async function searchBrave(q: string): Promise<PhotoCandidate[]> {
+  const res = await fetchTimeout(`https://search.brave.com/images?q=${encodeURIComponent(q)}&source=web`, 12000)
+  if (!res.ok) return []
+  return parseBraveImageResults(await res.text())
 }
 async function searchDuckDuckGo(q: string): Promise<PhotoCandidate[]> {
   const page = await (await fetchTimeout(`https://duckduckgo.com/?q=${encodeURIComponent(q)}&iax=images&ia=images`)).text()
@@ -48,6 +55,41 @@ async function searchBing(q: string): Promise<PhotoCandidate[]> {
     if (out.length >= 24) break
   }
   return out
+}
+
+async function searchBottlePhotos(q: string): Promise<PhotoCandidate[]> {
+  let results = await searchBrave(q).catch(() => [] as PhotoCandidate[])
+  if (!results.length) results = await searchDuckDuckGo(q).catch(() => [] as PhotoCandidate[])
+  if (!results.length) results = await searchBing(q).catch(() => [] as PhotoCandidate[])
+  const seen = new Set<string>()
+  return results.filter((r) => !seen.has(r.url) && seen.add(r.url)).slice(0, 24)
+}
+
+async function buildWineCandidates(
+  env: Env,
+  query: string,
+  scan?: ScanLabelResult | null,
+): Promise<WineCandidate[]> {
+  const cleanQuery = query.trim().slice(0, 180)
+  if (cleanQuery.length < 3) return scan ? fallbackWineCandidates([], scan) : []
+  let photos = await searchBottlePhotos(`${cleanQuery} bottiglia vino`)
+  if (photos.length < 8 && scan?.denomination && !cleanQuery.toLowerCase().includes(scan.denomination.toLowerCase())) {
+    const extra = await searchBottlePhotos(`${scan.denomination} bottiglia vino`)
+    const seen = new Set(photos.map((p) => p.url))
+    photos = [...photos, ...extra.filter((p) => !seen.has(p.url))].slice(0, 24)
+  }
+  if (!hasAIProvider(env) || !photos.length) return fallbackWineCandidates(photos, scan, cleanQuery)
+  try {
+    const titles = photos.map((photo, index) => ({ index, title: photo.title, source: photo.source }))
+    const content = await runChatAI(env, [
+      { role: 'system', content: CANDIDATES_PROMPT },
+      { role: 'user', content: JSON.stringify({ query: cleanQuery, label: scan ?? null, webResults: titles }) },
+    ], { temperature: 0, maxTokens: 1000 })
+    const candidates = parseWineCandidates(content, photos, scan)
+    return candidates.length ? candidates : fallbackWineCandidates(photos, scan, cleanQuery)
+  } catch {
+    return fallbackWineCandidates(photos, scan, cleanQuery)
+  }
 }
 
 export default {
@@ -91,7 +133,10 @@ export default {
             { type: 'image_url', image_url: { url: image } },
           ] },
         ], { temperature: 0, maxTokens: 700 })
-        return json({ result: parseScanLabel(content) })
+        const result = parseScanLabel(content)
+        const query = candidateQuery(result)
+        const candidates = await buildWineCandidates(env, query, result)
+        return json({ result, query, candidates })
       } catch (e) {
         return json({ error: e instanceof Error ? `Scansione non riuscita: ${e.message}` : 'Scansione non riuscita' }, 502)
       }
@@ -126,14 +171,24 @@ export default {
       }
     }
 
+    if (url.pathname === '/api/wine-candidates' && req.method === 'POST') {
+      let payload: { query?: unknown }
+      try { payload = await req.json() } catch { return json({ error: 'JSON non valido' }, 400) }
+      const query = typeof payload.query === 'string' ? payload.query.trim().slice(0, 180) : ''
+      if (query.length < 3) return json({ error: 'Scrivi almeno produttore o nome del vino.' }, 400)
+      try {
+        const candidates = await buildWineCandidates(env, query, null)
+        return json({ query, candidates })
+      } catch {
+        return json({ error: 'Ricerca candidati non riuscita, riprova.' }, 502)
+      }
+    }
+
     if (url.pathname === '/api/bottle-photo' && req.method === 'GET') {
       const q = (url.searchParams.get('q') ?? '').trim().slice(0, 160)
       if (q.length < 3) return json({ error: 'Query troppo corta' }, 400)
       try {
-        let results = await searchDuckDuckGo(q).catch(() => [] as PhotoCandidate[])
-        if (!results.length) results = await searchBing(q).catch(() => [] as PhotoCandidate[])
-        const seen = new Set<string>()
-        results = results.filter((r) => !seen.has(r.url) && seen.add(r.url)).slice(0, 24)
+        const results = await searchBottlePhotos(q)
         return json({ results })
       } catch { return json({ error: 'Ricerca immagini non riuscita, riprova.' }, 502) }
     }
