@@ -221,6 +221,17 @@ create table if not exists public.cellar_invites (
   created_at timestamptz not null default now(),
   unique (owner_id, email)
 );
+-- Tabella inviti legacy con colonne diverse: completa senza perdere righe.
+alter table public.cellar_invites add column if not exists owner_id uuid references auth.users (id) on delete cascade;
+alter table public.cellar_invites add column if not exists email text;
+do $$
+begin
+  if exists (select 1 from information_schema.columns where table_schema='public' and table_name='cellar_invites' and column_name='invited_email') then
+    update public.cellar_invites set email = lower(invited_email) where email is null and invited_email is not null;
+  end if;
+end $$;
+alter table public.cellar_invites add column if not exists role text not null default 'viewer' check (role in ('viewer', 'editor'));
+create unique index if not exists cellar_invites_owner_email_uidx on public.cellar_invites (owner_id, email);
 alter table public.cellar_invites enable row level security;
 drop policy if exists invites_owner on public.cellar_invites;
 create policy invites_owner on public.cellar_invites
@@ -338,7 +349,7 @@ create policy wine_catalog_insert_own on public.wine_catalog
 drop policy if exists wine_catalog_update_own on public.wine_catalog;
 create policy wine_catalog_update_own on public.wine_catalog
   for update to authenticated using (created_by = auth.uid()) with check (created_by = auth.uid());
-grant select, insert, update on public.wine_catalog to authenticated;
+grant select, insert, update, delete on public.wine_catalog to authenticated;
 
 drop function if exists public.search_wine_catalog(text, int);
 create or replace function public.search_wine_catalog(query_text text, max_results int default 6)
