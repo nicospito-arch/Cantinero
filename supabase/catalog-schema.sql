@@ -73,6 +73,7 @@ create policy wine_catalog_update_own on public.wine_catalog
   for update to authenticated using (created_by = auth.uid()) with check (created_by = auth.uid());
 grant select, insert, update on public.wine_catalog to authenticated;
 
+drop function if exists public.search_wine_catalog(text, int);
 create or replace function public.search_wine_catalog(query_text text, max_results int default 6)
 returns table (
   id uuid, source text, source_id text, barcode text, name text, producer text,
@@ -108,6 +109,7 @@ $$;
 revoke all on function public.search_wine_catalog(text, int) from public, anon;
 grant execute on function public.search_wine_catalog(text, int) to authenticated;
 
+drop function if exists public.learn_wine_catalog(jsonb);
 create or replace function public.learn_wine_catalog(payload jsonb)
 returns uuid
 language plpgsql security definer set search_path = public as $$
