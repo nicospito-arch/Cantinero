@@ -62,6 +62,7 @@ export interface Store {
   load(): Promise<CellarState>
   searchCatalog(query: string): Promise<WineCandidate[]>
   learnCatalog(wine: Wine, candidate?: WineCandidate | null): Promise<void>
+  importCatalog(onProgress?: (done: number, total: number) => void): Promise<number>
   saveWine(w: Wine): Promise<Wine>
   deleteWine(id: string): Promise<void>
   saveWinePhoto(wine: Wine, png: Blob): Promise<Wine>
@@ -117,6 +118,7 @@ class DemoStore implements Store {
       }))
   }
   async learnCatalog(): Promise<void> { /* demo: la bottiglia salvata è già il catalogo locale */ }
+  async importCatalog(): Promise<number> { throw new Error('Modalità demo: collega Supabase per importare il catalogo.') }
   private commit() { saveDemo(this.state); return this.state }
   async saveWine(w: Wine) {
     const i = this.state.wines.findIndex((x) => x.id === w.id)
@@ -302,6 +304,23 @@ class SupabaseStore implements Store {
     await this.requireUser()
     const { error } = await supabase!.rpc('learn_wine_catalog', { payload: wineToCatalogPayload(wine, candidate) })
     if (error && !/learn_wine_catalog|wine_catalog|function|schema cache/i.test(error.message)) throw error
+  }
+
+  async importCatalog(onProgress?: (done: number, total: number) => void): Promise<number> {
+    const user = await this.requireUser()
+    const res = await fetch('/catalog-seed.json')
+    if (!res.ok) throw new Error(`Seed catalogo non raggiungibile (HTTP ${res.status}).`)
+    const rows = await res.json() as Record<string, unknown>[]
+    let done = 0
+    for (let i = 0; i < rows.length; i += 250) {
+      const batch = rows.slice(i, i + 250).map((row) => ({ ...row, created_by: user.id }))
+      const { error } = await supabase!.from('wine_catalog')
+        .upsert(batch, { onConflict: 'source,source_id' })
+      if (error) throw new Error(`Import catalogo interrotto a ${done}/${rows.length}: ${error.message}`)
+      done += batch.length
+      onProgress?.(done, rows.length)
+    }
+    return done
   }
 
   async saveWine(w: Wine): Promise<Wine> {

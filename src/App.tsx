@@ -700,6 +700,7 @@ function Altro({ state, canEdit, canDelete, onOpen, onPhoto, onEditWine, onSaveW
         </div>
       ))}
 
+      <CatalogImportSection canEdit={canEdit} />
       <MaintenanceSection state={state} canEdit={canEdit} onOpen={onOpen} onPhoto={onPhoto} onEditWine={onEditWine} onSaveWine={onSaveWine} />
       <CollaboratorsSection />
       <h2>App sul telefono</h2>
@@ -717,6 +718,28 @@ function Altro({ state, canEdit, canDelete, onOpen, onPhoto, onEditWine, onSaveW
   )
 }
 
+
+function CatalogImportSection({ canEdit }: { canEdit: boolean }) {
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const run = async () => {
+    setBusy(true); setMsg('Scarico il catalogo…')
+    try {
+      const total = await store.importCatalog((done, all) => setMsg(`Importo il catalogo: ${done.toLocaleString('it-IT')} / ${all.toLocaleString('it-IT')} vini…`))
+      setMsg(`Catalogo importato: ${total.toLocaleString('it-IT')} vini Open Food Facts. Ora scansione e ricerca interrogano prima il database locale.`)
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : 'Import catalogo non riuscito.')
+    } finally { setBusy(false) }
+  }
+  return (
+    <>
+      <h2>Catalogo vini</h2>
+      <p className="muted">Database locale stile Oeni: 3.092 vini venduti in Italia da Open Food Facts (dati ODbL, immagini CC BY-SA, © Open Food Facts contributors), più le bottiglie che confermi tu. Importalo una volta; rieseguirlo aggiorna senza duplicare.</p>
+      {canEdit && !isDemoMode && <button className="primary" disabled={busy} onClick={() => void run()}>{busy ? 'Import in corso…' : 'Importa catalogo vini'}</button>}
+      {msg && <p className="banner">{msg}</p>}
+    </>
+  )
+}
 
 function MaintenanceSection({ state, canEdit, onOpen, onPhoto, onEditWine, onSaveWine }: {
   state: CellarState; canEdit: boolean; onOpen: (w: Wine) => void; onPhoto: (w: Wine) => void
