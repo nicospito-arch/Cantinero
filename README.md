@@ -262,3 +262,55 @@ permesso microfono e una connessione per il servizio vocale del browser. Dove
 non è supportato, la stessa frase si scrive o incolla nel campo testo e il
 parser è identico. Anche Alexa è allineata: «aggiungi due bottiglie di Barolo
 2019 cantina Fontanafredda» (slot nome/cantina/annata/quantità).
+
+## PWA: installabile su Android e iPhone
+
+Cantinero è una Progressive Web App: `public/manifest.webmanifest`
+(nome Cantinero, `display: standalone`, tema rame `#a05c3f`, fondo avorio
+`#f7f4ef`, icone 192/512 + maskable bottiglia/calce in `public/icons/`),
+`apple-touch-icon` e meta `apple-mobile-web-app-*` in `index.html`,
+service worker `public/sw.js`.
+
+- **Android/Chrome**: pulsante **«Installa app»** (header o Altro → App sul
+  telefono) usa `beforeinstallprompt`; in alternativa menu ⋮ → «Installa app».
+- **iPhone/iPad**: solo da **Safari** — Condividi → **Aggiungi a Home** →
+  Aggiungi. Il pulsante in app mostra le istruzioni passo passo.
+- Se già installata (display standalone) il pulsante sparisce e in Altro
+  compare «App installata».
+- Service worker: shell in cache per consultazione con poca rete,
+  navigazioni **network-first** (mai HTML stale con chunk inesistenti),
+  asset hashati stale-while-revalidate, `/api/*` **mai** in cache.
+  Una nuova versione resta in attesa: banner «Nuova versione disponibile»
+  → **Aggiorna** attiva il SW e ricarica in modo controllato; un guard
+  ricarica una sola volta se un chunk hashato sparisce dopo un deploy.
+
+## Abbinamenti da foto, menù, descrizione e voce
+
+In **Abbinamenti** il piatto può arrivare da: **descrizione** scritta,
+**voce** (Web Speech API it-IT, fallback campo testo), **foto del piatto**
+o **foto del menù** (fotocamera/galleria, anteprima, resize client 1600px).
+
+Il Worker `POST /api/pairing` (stessi secret della scansione etichetta:
+`AI_API_KEY` OpenAI-compatibile con vision, opz. `AI_BASE_URL`/`AI_MODEL`,
+oppure `MODEL_API_KEY` Meta) analizza piatto/menù e restituisce JSON
+validato: piatti estratti, ingredienti, cottura, intensità/grasso/acidità/
+piccante/dolcezza e il **consiglio assoluto**. Senza secret risponde 501:
+descrizione e voce ricadono sull'**abbinamento locale** trasparente
+(regole in `src/lib/pairing.ts`, dichiarato in app), mentre la **foto
+richiede l'IA** e l'errore lo dice esplicitamente.
+
+Il risultato mostra sempre **due consigli distinti**:
+
+1. **Da aprire dalla tua cantina** — ranking calcolato localmente
+   sull'inventario reale (solo quantità > 0): tipologia, vitigni/
+   denominazione, abbinamenti annotati, stato evolutivo e urgenza
+   (apogeo/declino premiati, giovane penalizzato), con motivo, servizio
+   e 2 alternative. L'IA non inventa bottiglie: descrive solo il piatto.
+2. **Consiglio del sommelier, il migliore in assoluto** — denominazione,
+   stile, tipo di produttore, annata ideale, fascia di prezzo e motivo,
+   anche se non ce l'hai; se coincide con la prima scelta di cantina,
+   l'app lo segnala.
+
+Con un menù multiplo il consiglio parte dalla portata principale e i
+piatti estratti diventano chip selezionabili per ricalcolare l'abbinamento
+sulle altre portate.

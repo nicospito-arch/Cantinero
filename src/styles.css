@@ -401,3 +401,26 @@ label.uncertain { color: var(--amber); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* PWA installazione + aggiornamento */
+.install-box { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; margin: 14px 0; box-shadow: var(--shadow); }
+.install-box p { margin: 6px 0 12px; }
+.install-steps { margin: 12px 0 0; padding-left: 20px; line-height: 1.6; color: var(--muted); }
+.update-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.update-banner span { flex: 1; min-width: 180px; }
+
+/* Abbinamenti multimodale */
+.pairing-actions { flex-wrap: wrap; margin-top: 10px; }
+.pairing-result { margin-top: 18px; }
+.pairing-card { background: var(--surface); border: 1px solid var(--border); border-radius: 22px; padding: 20px; margin: 16px 0; box-shadow: var(--shadow); }
+.pairing-card h3 { margin: 6px 0 8px; font-size: 1.3rem; line-height: 1.2; }
+.pairing-card.cellar-pick { border-top: 3px solid var(--accent); }
+.pairing-card.ideal-pick { border-top: 3px solid var(--gold); }
+.pairing-wine { display: flex; gap: 16px; align-items: center; width: 100%; text-align: left; padding: 8px 0; border: none; background: none; box-shadow: none; min-height: 44px; }
+.pairing-wine img { width: 58px; height: 84px; object-fit: contain; border-radius: 10px; background: var(--surface2); flex: none; }
+.pairing-wine strong { font-size: 1.18rem; display: block; }
+.pairing-wine small, .pairing-alt small { display: block; color: var(--muted); margin-top: 3px; line-height: 1.45; }
+.pairing-alt { display: block; width: 100%; text-align: left; padding: 12px 0; border: none; border-top: 1px solid var(--border); background: none; box-shadow: none; border-radius: 0; min-height: 44px; }
+.pairing-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 14px 0; }
+.pairing-meta dt { color: var(--faint); font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; }
+.pairing-meta dd { margin: 3px 0 0; font-weight: 600; }
