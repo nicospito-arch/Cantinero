@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { eur, pairingsFor, stats } from './lib/cellar'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { eur, stats } from './lib/cellar'
 import {
   AIS_SCALES, AROMA_FAMILIES, MATURITY_META, maturityCurve, maturityPosition,
   maturityState, openNowOrder, personalRating, servingAdvice, sommelierSummary,
@@ -12,6 +12,9 @@ import type { CellarState, Tasting, Wine, Wish } from './lib/types'
 import { PhotoFinder } from './PhotoFinder'
 import { LabelScanner, type ScanDraft } from './LabelScanner'
 import { VoiceAdd } from './VoiceAdd'
+import { Pairing } from './Pairing'
+import { Icon } from './Icon'
+import { InstallPrompt, UpdateBanner } from './InstallPrompt'
 import { wineFromVoice, type VoiceDraft } from './lib/voice-add'
 import { wineFromScan, type ScanLabelResult } from './lib/scan-label'
 import { finalAssessment, tastingGuidance, type TastingStep } from './lib/ai-guidance'
@@ -19,26 +22,6 @@ import { maintenanceReport, weeklySummary, type MaintenanceAlert } from './lib/m
 import { ROLE_LABEL, inviteError, inviteText, permissions, type Collaborator, type GuestRole, type PendingInvite } from './lib/collaborators'
 
 type Tab = 'oggi' | 'cantina' | 'degusta' | 'abbinamenti' | 'altro'
-type IconName = Tab | 'mic' | 'camera' | 'plus' | 'glass' | 'bottle'
-const ICON_PATHS: Record<IconName, ReactNode> = {
-  oggi: <><circle cx="12" cy="12" r="8.5" /><path d="M12 3.5v17" /></>,
-  cantina: <><rect x="4" y="4" width="7" height="7" rx="2" /><rect x="13" y="4" width="7" height="7" rx="2" /><rect x="4" y="13" width="7" height="7" rx="2" /><rect x="13" y="13" width="7" height="7" rx="2" /></>,
-  degusta: <><path d="M7 3h10c0 5.2-2.1 8-5 8S7 8.2 7 3Z" /><path d="M12 11v7.5M8 21h8" /></>,
-  abbinamenti: <><path d="M7 3v7M4.5 3v4a2.5 2.5 0 0 0 5 0V3M7 10v11" /><path d="M17 3c-1.8 1.6-2.5 4.4-2.5 7 0 2 .9 3 2.5 3v8M17 3v18" /></>,
-  altro: <><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" /><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none" /></>,
-  mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" /></>,
-  camera: <><path d="M4 8h2.5l1.8-2.5h7.4L17.5 8H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z" /><circle cx="12" cy="13.5" r="3.4" /></>,
-  plus: <path d="M12 5v14M5 12h14" />,
-  glass: <><path d="M7 3h10c0 5.2-2.1 8-5 8S7 8.2 7 3Z" /><path d="M12 11v7.5M8 21h8" /></>,
-  bottle: <><path d="M10.5 2.5h3M11 2.5v5c0 1.8-2.5 2.6-2.5 5v9h7v-9c0-2.4-2.5-3.2-2.5-5v-5" /><path d="M8.5 14h7" /></>,
-}
-export function Icon({ name }: { name: IconName }) {
-  return (
-    <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {ICON_PATHS[name]}
-    </svg>
-  )
-}
 const TABS: { id: Tab; label: string }[] = [
   { id: 'oggi', label: 'Oggi' },
   { id: 'cantina', label: 'Cantina' },
@@ -137,8 +120,9 @@ export default function App() {
           <h1>Cantinero</h1>
           <p>{s.bottles} bottiglie · {s.references} referenze · valore {eur(s.totalValueCents)} su {s.valuedBottles} valutate</p>
         </div>
-        {perms.canEdit && <div className="row header-actions"><button onClick={() => setVoicing(true)}><Icon name="mic" /> Voce</button><button onClick={() => setScanning(true)}><Icon name="camera" /> Etichetta</button><button className="primary" onClick={() => { setScanInfo(null); setPendingPhoto(null); setEditing(blankWine()) }}><Icon name="plus" /> Bottiglia</button></div>}
+        {perms.canEdit && <div className="row header-actions"><InstallPrompt compact /><button onClick={() => setVoicing(true)}><Icon name="mic" /> Voce</button><button onClick={() => setScanning(true)}><Icon name="camera" /> Etichetta</button><button className="primary" onClick={() => { setScanInfo(null); setPendingPhoto(null); setEditing(blankWine()) }}><Icon name="plus" /> Bottiglia</button></div>}
       </header>
+      <UpdateBanner />
       {!isDemoMode && store.cellars.length > 1 && (
         <label className="cellar-switch">Cantina
           <select value={store.activeCellarId ?? store.cellars[0].ownerId} onChange={(e) => void switchCellar(e.target.value)} aria-label="Seleziona cantina">
@@ -164,7 +148,7 @@ export default function App() {
             setState((st) => st && ({ ...st, tastings: [t, ...st.tastings] }))
           }} />
         )}
-        {tab === 'abbinamenti' && <Abbinamenti wines={state.wines} onOpen={setSelected} />}
+        {tab === 'abbinamenti' && <Pairing wines={state.wines} onOpen={setSelected} />}
         {tab === 'altro' && (
           <Altro state={state} canEdit={perms.canEdit} canDelete={perms.canDelete} onOpen={setSelected} onPhoto={setPhotoWine} onEditWine={setEditing}
             onSaveWine={async (w) => { const saved = await store.saveWine(w); setState((st) => st && ({ ...st, wines: st.wines.map((x) => x.id === saved.id ? saved : x) })) }}
@@ -657,27 +641,6 @@ function TastingRow({ t }: { t: Tasting }) {
   )
 }
 
-function Abbinamenti({ wines, onOpen }: { wines: Wine[]; onOpen: (w: Wine) => void }) {
-  const [dish, setDish] = useState('')
-  const results = useMemo(() => (dish.trim() ? pairingsFor(dish, wines) : []), [dish, wines])
-  const ideas = ['Tagliata di manzo', 'Arrosticini', 'Sushi', 'Pasta al ragù', 'Formaggi stagionati', 'Aperitivo con salumi', 'Torta al cioccolato']
-  return (
-    <section>
-      <h2>Cosa apro con…</h2>
-      <input type="search" placeholder="Es. tagliata di manzo, sushi, pasta al ragù" value={dish} onChange={(e) => setDish(e.target.value)} />
-      <div className="chips" style={{ marginTop: 10 }}>
-        {ideas.map((i) => <button key={i} type="button" className={dish === i ? 'chip on' : 'chip'} onClick={() => setDish(i)}>{i}</button>)}
-      </div>
-      {dish.trim() && results.length === 0 && <p className="muted">Nessun abbinamento convincente in cantina per questo piatto.</p>}
-      {results.map(({ wine, why }, i) => (
-        <div key={wine.id}>
-          <WineCard wine={wine} onOpen={onOpen} />
-          <p className="why">{i === 0 ? 'Prima scelta del sommelier: ' : ''}{why} · servizio {servingAdvice(wine).temp}, decantazione {servingAdvice(wine).decant.toLowerCase()}</p>
-        </div>
-      ))}
-    </section>
-  )
-}
 
 function Altro({ state, canEdit, canDelete, onOpen, onPhoto, onEditWine, onSaveWine, onWish, onDeleteWish }: { state: CellarState; canEdit: boolean; canDelete: boolean; onOpen: (w: Wine) => void; onPhoto: (w: Wine) => void; onEditWine: (w: Wine) => void; onSaveWine: (w: Wine) => Promise<void>; onWish: (w: Wish) => Promise<void>; onDeleteWish: (id: string) => Promise<void> }) {
   const s = stats(state.wines)
@@ -732,6 +695,8 @@ function Altro({ state, canEdit, canDelete, onOpen, onPhoto, onEditWine, onSaveW
 
       <MaintenanceSection state={state} canEdit={canEdit} onOpen={onOpen} onPhoto={onPhoto} onEditWine={onEditWine} onSaveWine={onSaveWine} />
       <CollaboratorsSection />
+      <h2>App sul telefono</h2>
+      <InstallPrompt />
       <h2>Dati</h2>
       <p className="muted">{isDemoMode
         ? 'Modalità demo: dati salvati solo su questo dispositivo. Collega Supabase (README) per account, sincronizzazione e ospiti.'
