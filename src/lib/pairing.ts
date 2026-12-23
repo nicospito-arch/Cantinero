@@ -241,7 +241,7 @@ export function buildPairing(analysis: DishAnalysis, wines: Wine[], ideal?: Idea
 }
 
 /** Prompt per l'IA vision/testo: solo analisi piatto + consiglio assoluto. */
-export const PAIRING_PROMPT = `Sei un sommelier AIS italiano. Analizza il piatto o il menù (foto o descrizione) e rispondi SOLO con JSON valido, senza markdown:
+export const PAIRING_PROMPT = `Sei un sommelier AIS italiano. Scrivi esclusivamente in italiano, senza parole spagnole o inglesi. Analizza il piatto o il menù (foto o descrizione) e rispondi SOLO con JSON valido, senza markdown:
 {"dish": string (portata principale), "dishes": string[] (tutti i piatti leggibili, il principale per primo), "ingredients": string[], "cooking": string, "intensity": 1-5, "fat": 0-5, "acidity": 0-5, "spice": 0-5, "sweetness": 0-5, "protein": string, "idealTypes": ("rosso"|"bianco"|"rosato"|"spumante"|"dolce"|"altro")[], "idealKeywords": string[] (vitigni/denominazioni ideali, minuscolo), "confidence": 0-1, "ideal": {"denomination": string, "style": string, "producerType": string, "vintageIdeal": string, "priceBand": string, "why": string}}
 "ideal" è il miglior vino in assoluto per quel piatto, anche se l'utente non ce l'ha: denominazione precisa, stile, tipo di produttore, annata ideale, fascia di prezzo realistica in euro, motivo da sommelier in 1-2 frasi. Non inventare piatti non leggibili: se la foto è un menù, elenca solo i piatti che leggi davvero. Se non riesci a leggere nulla, confidence 0 e dish vuoto.`
 
