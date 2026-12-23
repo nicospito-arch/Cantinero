@@ -141,17 +141,18 @@ La **degustazione Sommelier** è un percorso guidato in 5 passi (Preparazione, V
 Olfatto con ruota degli aromi per famiglie AIS, Gusto, Finale) con scale AIS a chip,
 nessun valore preimpostato, feedback del sommelier a ogni passo e scheda narrativa
 generata localmente con regole. Facoltativo: pulsante «Rifinisci con Sommelier AI»,
-che chiama `POST /api/sommelier` sul Worker Cloudflare. Per attivarlo imposta in
-Cloudflare → Settings → Variables and Secrets il **Secret** `AI_API_KEY` (e se vuoi
-`AI_BASE_URL`/`AI_MODEL` per un provider OpenAI-compatibile) oppure il Secret
-`MODEL_API_KEY` (Meta Model API, fallback). Senza secret l'API risponde 501 e
-resta la scheda locale completa: nessuna chiave nel client o nel repo.
+che chiama `POST /api/sommelier` sul Worker Cloudflare. In produzione usa
+**Workers AI** tramite binding `AI` (`@cf/google/gemma-4-26b-a4b-it`), quindi
+non serve alcuna chiave da trasferire. Un provider esterno OpenAI-compatibile
+(`AI_API_KEY`, opz. `AI_BASE_URL`/`AI_MODEL`) o Meta (`MODEL_API_KEY`) resta
+possibile tramite Secret Cloudflare e ha precedenza; senza binding e senza
+secret l'API risponde 501 e resta la scheda locale completa.
 
 A ogni passo il wizard mostra **suggerimenti contestuali locali immediati** da
 tipologia, vitigni, annata e stato evolutivo: colore e descrittori AIS attesi,
 aromi probabili evidenziati sulla ruota, domande guida. Al Finale: confronto
 attese/osservato, evoluzione prevista, abbinamento e **voto suggerito motivato**
-(l'utente decide sempre). Con secret IA, `/api/sommelier` (`mode: tasting`)
+(l'utente decide sempre). Con Workers AI, `/api/sommelier` (`mode: tasting`)
 restituisce feedback reale con scheda narrativa e gli stessi confronti.
 
 ## Manutenzione proattiva della cantina
@@ -167,8 +168,8 @@ foto, correggi finestra, segna verificata). Il **riepilogo settimanale** è solo
 in app: «Registra controllo» salva data e alert visti su questo dispositivo, la
 volta dopo mostra quanti alert sono nuovi; nessuna notifica push senza un
 servizio dedicato. Facoltativo: «Suggerimenti AI manutenzione» chiama
-`/api/sommelier` (`mode: maintenance`) con gli alert; senza secret IA restano
-le regole locali.
+`/api/sommelier` (`mode: maintenance`) con gli alert; se Workers AI non è
+disponibile restano le regole locali.
 
 ## Foto bottiglie: ricerca web e scontornamento
 
@@ -232,15 +233,14 @@ precompila evidenziando in giallo i campi incerti; l'utente conferma o
 corregge prima di salvare. Facoltativo: la foto scansionata viene salvata
 come foto bottiglia, con scontornamento opzionale.
 
-**Configurazione secret Cloudflare** (Settings → Variables and Secrets),
-una delle due opzioni, nessuna chiave nel repo o nel client:
+**Configurazione IA:** nessuna chiave da impostare in produzione. Il binding
+Workers AI `AI` dichiarato in `wrangler.jsonc` chiama
+`@cf/google/gemma-4-26b-a4b-it` con immagine data URL e thinking disabilitato.
+Solo volendo sostituirlo si possono impostare Secret Cloudflare `AI_API_KEY`
+(provider OpenAI-compatibile, opz. `AI_BASE_URL`/`AI_MODEL`) oppure
+`MODEL_API_KEY` (Meta Model API), che hanno precedenza sul binding.
 
-- `AI_API_KEY` — provider OpenAI-compatibile con vision (facoltativi
-  `AI_BASE_URL`, `AI_MODEL`; default OpenAI `gpt-4o-mini`), oppure
-- `MODEL_API_KEY` — Meta Model API (`https://api.meta.ai/v1`, modello
-  `muse-spark-1.3`), usato come fallback se `AI_API_KEY` manca.
-
-Senza secret l'endpoint risponde 501 con istruzioni e la scansione mostra
+Se binding e secret mancano, l'endpoint risponde 501 e la scansione mostra
 l'errore in app; aggiunta manuale resta sempre disponibile.
 
 ## Aggiungi bottiglie con la voce
@@ -290,11 +290,11 @@ In **Abbinamenti** il piatto può arrivare da: **descrizione** scritta,
 **voce** (Web Speech API it-IT, fallback campo testo), **foto del piatto**
 o **foto del menù** (fotocamera/galleria, anteprima, resize client 1600px).
 
-Il Worker `POST /api/pairing` (stessi secret della scansione etichetta:
-`AI_API_KEY` OpenAI-compatibile con vision, opz. `AI_BASE_URL`/`AI_MODEL`,
-oppure `MODEL_API_KEY` Meta) analizza piatto/menù e restituisce JSON
-validato: piatti estratti, ingredienti, cottura, intensità/grasso/acidità/
-piccante/dolcezza e il **consiglio assoluto**. Senza secret risponde 501:
+Il Worker `POST /api/pairing` usa lo stesso provider della scansione
+etichetta (Workers AI via binding, oppure Secret esterno facoltativo) e
+analizza piatto/menù restituendo JSON validato: piatti estratti, ingredienti,
+cottura, intensità/grasso/acidità/piccante/dolcezza e il **consiglio
+assoluto**. Senza provider risponde 501:
 descrizione e voce ricadono sull'**abbinamento locale** trasparente
 (regole in `src/lib/pairing.ts`, dichiarato in app), mentre la **foto
 richiede l'IA** e l'errore lo dice esplicitamente.
