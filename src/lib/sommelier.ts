@@ -19,14 +19,14 @@ export interface MaturityMeta {
 }
 
 export const MATURITY_META: Record<MaturityState, MaturityMeta> = {
-  giovane: { label: 'Giovane', icon: '🌱', color: '#8ec07c', ais: 'Stato evolutivo: giovane, in evoluzione', advice: 'Non aprirla: tannini e aromi devono ancora fondersi.', urgency: 5 },
-  affinamento: { label: 'In affinamento', icon: '🛢️', color: '#b5c46a', ais: 'In affinamento in bottiglia, prontezza in crescita', advice: 'Sta guadagnando complessità: pazienza ripagata.', urgency: 20 },
-  pronta: { label: 'Pronta', icon: '✅', color: '#7fb069', ais: 'Pronta, in piena prontezza di beva', advice: 'Finestra aperta: aprila quando vuoi, senza fretta.', urgency: 55 },
-  apogeo: { label: 'In apogeo', icon: '⭐', color: '#c9a25e', ais: 'In apogeo: equilibrio e complessità massimi', advice: 'È il suo momento migliore: occasione giusta, stappala.', urgency: 80 },
-  matura: { label: 'Matura', icon: '🍂', color: '#e0a458', ais: 'Matura, evoluzione avanzata', advice: 'Terziari in evidenza: godila nei prossimi mesi.', urgency: 85 },
-  declino: { label: 'In declino', icon: '📉', color: '#e07a4f', ais: 'In declino: longevità in esaurimento', advice: 'Ultimo tratto di finestra: aprila presto, decanta poco.', urgency: 95 },
-  oltre: { label: 'Oltre finestra', icon: '⚠️', color: '#e0655f', ais: 'Oltre la finestra di beva stimata', advice: 'Apri e verifica: può sorprendere o essere ossidata.', urgency: 100 },
-  ignota: { label: 'Da definire', icon: '❔', color: '#b8a49c', ais: 'Stato evolutivo non stimabile: manca la finestra', advice: 'Imposta finestra di consumo per il semaforo di maturità.', urgency: 40 },
+  giovane: { label: 'Giovane', icon: '🌱', color: '#7d9b6a', ais: 'Stato evolutivo: giovane, in evoluzione', advice: 'Non aprirla: tannini e aromi devono ancora fondersi.', urgency: 5 },
+  affinamento: { label: 'In affinamento', icon: '🛢️', color: '#9aa15c', ais: 'In affinamento in bottiglia, prontezza in crescita', advice: 'Sta guadagnando complessità: pazienza ripagata.', urgency: 20 },
+  pronta: { label: 'Pronta', icon: '✅', color: '#5f8a52', ais: 'Pronta, in piena prontezza di beva', advice: 'Finestra aperta: aprila quando vuoi, senza fretta.', urgency: 55 },
+  apogeo: { label: 'In apogeo', icon: '⭐', color: '#a8844c', ais: 'In apogeo: equilibrio e complessità massimi', advice: 'È il suo momento migliore: occasione giusta, stappala.', urgency: 80 },
+  matura: { label: 'Matura', icon: '🍂', color: '#b07a45', ais: 'Matura, evoluzione avanzata', advice: 'Terziari in evidenza: godila nei prossimi mesi.', urgency: 85 },
+  declino: { label: 'In declino', icon: '📉', color: '#b35f3f', ais: 'In declino: longevità in esaurimento', advice: 'Ultimo tratto di finestra: aprila presto, decanta poco.', urgency: 95 },
+  oltre: { label: 'Oltre finestra', icon: '⚠️', color: '#a84a44', ais: 'Oltre la finestra di beva stimata', advice: 'Apri e verifica: può sorprendere o essere ossidata.', urgency: 100 },
+  ignota: { label: 'Da definire', icon: '❔', color: '#9a9186', ais: 'Stato evolutivo non stimabile: manca la finestra', advice: 'Imposta finestra di consumo per il semaforo di maturità.', urgency: 40 },
 }
 
 export function peakWindow(w: Wine): { from: number; to: number } | null {

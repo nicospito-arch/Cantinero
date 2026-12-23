@@ -73,12 +73,12 @@ export function VoiceAdd({ onClose, onConfirm }: { onClose: () => void; onConfir
   return (
     <div className="sheet voice-sheet" role="dialog" aria-label="Aggiungi bottiglia con la voce">
       <button className="close" onClick={() => { stop(); onClose() }} aria-label="Chiudi">×</button>
-      <h2>🎙️ Aggiungi con la voce</h2>
+      <h2>Aggiungi con la voce</h2>
       <p className="muted">Di’ vino, cantina, anno e quantità: per esempio «{EXAMPLES[0]}».</p>
 
       {supported ? (
         <button className={`primary big voice-mic ${listening ? 'listening' : ''}`} onClick={listening ? stop : start} aria-pressed={listening}>
-          {listening ? '⏹ Sto ascoltando… tocca per fermare' : '🎙️ Tocca e parla'}
+          {listening ? 'Sto ascoltando… tocca per fermare' : 'Tocca e parla'}
         </button>
       ) : (
         <p className="banner">Questo browser non supporta il riconoscimento vocale (Web Speech API): scrivi o incolla la frase qui sotto, il parser è lo stesso. Su Android/Chrome e desktop Chrome/Edge il microfono funziona; su iPhone Safari in genere no.</p>

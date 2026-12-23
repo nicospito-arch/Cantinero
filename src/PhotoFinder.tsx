@@ -80,7 +80,7 @@ export function PhotoFinder({ wine, onClose, onSaved }: { wine: Wine; onClose: (
   return (
     <div className="sheet photo-sheet" role="dialog" aria-label={`Foto di ${wine.name}`}>
       <button className="close" onClick={onClose} aria-label="Chiudi">×</button>
-      <h2>📸 Foto bottiglia</h2>
+      <h2>Foto bottiglia</h2>
       <p className="muted">{wine.name}{wine.vintage ? ` ${wine.vintage}` : ''} — scegli tu la foto corretta, poi la scontorno.</p>
       <form className="row" onSubmit={(e) => { e.preventDefault(); void search(query) }}>
         <input value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Ricerca foto" />
