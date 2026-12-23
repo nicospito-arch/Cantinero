@@ -143,8 +143,32 @@ nessun valore preimpostato, feedback del sommelier a ogni passo e scheda narrati
 generata localmente con regole. Facoltativo: pulsante «Rifinisci con Sommelier AI»,
 che chiama `POST /api/sommelier` sul Worker Cloudflare. Per attivarlo imposta in
 Cloudflare → Settings → Variables and Secrets il **Secret** `AI_API_KEY` (e se vuoi
-`AI_BASE_URL`/`AI_MODEL` per un provider OpenAI-compatibile). Senza secret l'API
-risponde 501 e resta la scheda locale completa: nessuna chiave nel client o nel repo.
+`AI_BASE_URL`/`AI_MODEL` per un provider OpenAI-compatibile) oppure il Secret
+`MODEL_API_KEY` (Meta Model API, fallback). Senza secret l'API risponde 501 e
+resta la scheda locale completa: nessuna chiave nel client o nel repo.
+
+A ogni passo il wizard mostra **suggerimenti contestuali locali immediati** da
+tipologia, vitigni, annata e stato evolutivo: colore e descrittori AIS attesi,
+aromi probabili evidenziati sulla ruota, domande guida. Al Finale: confronto
+attese/osservato, evoluzione prevista, abbinamento e **voto suggerito motivato**
+(l'utente decide sempre). Con secret IA, `/api/sommelier` (`mode: tasting`)
+restituisce feedback reale con scheda narrativa e gli stessi confronti.
+
+## Manutenzione proattiva della cantina
+
+In «Oggi» una card riassume **punteggio salute cantina** e alert; in «Altro» la
+sezione **Manutenzione** elenca controlli automatici locali trasparenti, per
+priorità alta/media/bassa: bottiglie oltre finestra o in declino, apogeo in
+scadenza, finestre mancanti/errate (con finestra suggerita), annata/produttore
+da verificare, foto mancanti, duplicati probabili, valore non aggiornato da
+oltre 6 mesi, quantità zero, posizioni duplicate/mancanti, degustazioni vecchie
+senza intenzione di riacquisto. Ogni alert ha azione rapida (apri scheda, trova
+foto, correggi finestra, segna verificata). Il **riepilogo settimanale** è solo
+in app: «Registra controllo» salva data e alert visti su questo dispositivo, la
+volta dopo mostra quanti alert sono nuovi; nessuna notifica push senza un
+servizio dedicato. Facoltativo: «Suggerimenti AI manutenzione» chiama
+`/api/sommelier` (`mode: maintenance`) con gli alert; senza secret IA restano
+le regole locali.
 
 ## Foto bottiglie: ricerca web e scontornamento
 
@@ -218,3 +242,23 @@ una delle due opzioni, nessuna chiave nel repo o nel client:
 
 Senza secret l'endpoint risponde 501 con istruzioni e la scansione mostra
 l'errore in app; aggiunta manuale resta sempre disponibile.
+
+## Aggiungi bottiglie con la voce
+
+In **Cantina** (o dall'header) **«🎙️ Aggiungi con la voce»**: Web Speech API
+(`SpeechRecognition`, it-IT) con trascrizione live, poi parser italiano locale
+(`src/lib/voice-add.ts`, nessuna rete/IA) che estrae nome, cantina/produttore
+(«cantina X», «di X»), annata, quantità anche a parole («due bottiglie»),
+tipologia, denominazione nota, formato (magnum, 375 ml), prezzo («pagata 20
+euro») e posizione («posto 12»), con confidenza per campo. Esempi: «Aggiungi
+Barolo 2019 cantina Fontanafredda due bottiglie», «Metti in cantina Ribolla
+Gialla Villa Folini 2023». L'anteprima è modificabile e niente viene salvato
+finché non confermi nella scheda bottiglia; se manca il nome, l'app chiede un
+chiarimento.
+
+**Limiti browser:** il riconoscimento vocale dipende dal browser (Chrome/Edge
+desktop e Android in genere sì, Safari iPhone in genere no) e richiede il
+permesso microfono e una connessione per il servizio vocale del browser. Dove
+non è supportato, la stessa frase si scrive o incolla nel campo testo e il
+parser è identico. Anche Alexa è allineata: «aggiungi due bottiglie di Barolo
+2019 cantina Fontanafredda» (slot nome/cantina/annata/quantità).

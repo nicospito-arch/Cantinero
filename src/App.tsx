@@ -11,7 +11,11 @@ import { phaseAfterLoad, type AppPhase } from './lib/auth-state'
 import type { CellarState, Tasting, Wine, Wish } from './lib/types'
 import { PhotoFinder } from './PhotoFinder'
 import { LabelScanner, type ScanDraft } from './LabelScanner'
+import { VoiceAdd } from './VoiceAdd'
+import { wineFromVoice, type VoiceDraft } from './lib/voice-add'
 import { wineFromScan, type ScanLabelResult } from './lib/scan-label'
+import { finalAssessment, tastingGuidance, type TastingStep } from './lib/ai-guidance'
+import { maintenanceReport, weeklySummary, type MaintenanceAlert } from './lib/maintenance'
 import { ROLE_LABEL, inviteError, inviteText, permissions, type Collaborator, type GuestRole, type PendingInvite } from './lib/collaborators'
 
 type Tab = 'oggi' | 'cantina' | 'degusta' | 'abbinamenti' | 'altro'
@@ -46,6 +50,7 @@ export default function App() {
   const [tasteWineId, setTasteWineId] = useState('')
   const [photoWine, setPhotoWine] = useState<Wine | null>(null)
   const [scanning, setScanning] = useState(false)
+  const [voicing, setVoicing] = useState(false)
   const [scanInfo, setScanInfo] = useState<{ result: ScanLabelResult; preview: string } | null>(null)
   const [pendingPhoto, setPendingPhoto] = useState<Blob | null>(null)
 
@@ -112,7 +117,7 @@ export default function App() {
           <h1>Cantinero</h1>
           <p>{s.bottles} bottiglie · {s.references} referenze · valore {eur(s.totalValueCents)} su {s.valuedBottles} valutate</p>
         </div>
-        {perms.canEdit && <div className="row"><button onClick={() => setScanning(true)}>📷 Scansiona etichetta</button><button className="primary" onClick={() => { setScanInfo(null); setPendingPhoto(null); setEditing(blankWine()) }}>+ Bottiglia</button></div>}
+        {perms.canEdit && <div className="row"><button onClick={() => setVoicing(true)}>🎙️ Aggiungi con la voce</button><button onClick={() => setScanning(true)}>📷 Scansiona etichetta</button><button className="primary" onClick={() => { setScanInfo(null); setPendingPhoto(null); setEditing(blankWine()) }}>+ Bottiglia</button></div>}
       </header>
       {!isDemoMode && store.cellars.length > 1 && (
         <label className="cellar-switch">Cantina
@@ -126,8 +131,8 @@ export default function App() {
       {error && <p className="banner error">{error}</p>}
 
       <main>
-        {tab === 'oggi' && <Oggi state={state} canEdit={perms.canEdit} onOpen={setSelected} onTaste={(w) => { setTasteWineId(w.id); setTab('degusta') }} />}
-        {tab === 'cantina' && <Cantina wines={state.wines} tastings={state.tastings} canEdit={perms.canEdit} onOpen={setSelected} onScan={() => setScanning(true)} />}
+        {tab === 'oggi' && <Oggi state={state} canEdit={perms.canEdit} onOpen={setSelected} onTaste={(w) => { setTasteWineId(w.id); setTab('degusta') }} onMaintenance={() => setTab('altro')} />}
+        {tab === 'cantina' && <Cantina wines={state.wines} tastings={state.tastings} canEdit={perms.canEdit} onOpen={setSelected} onScan={() => setScanning(true)} onVoice={() => setVoicing(true)} />}
         {tab === 'degusta' && !perms.canEdit && (
           <section><h2>🍷 Degustazioni</h2><p className="banner">Sola lettura: puoi leggere lo storico, ma non salvare nuove degustazioni in questa cantina.</p>
           {state.tastings.length === 0 ? <p className="muted">Ancora nessuna degustazione.</p> : state.tastings.map((t) => <TastingRow key={t.id} t={t} />)}</section>
@@ -141,7 +146,9 @@ export default function App() {
         )}
         {tab === 'abbinamenti' && <Abbinamenti wines={state.wines} onOpen={setSelected} />}
         {tab === 'altro' && (
-          <Altro state={state} canEdit={perms.canEdit} canDelete={perms.canDelete} onWish={async (w) => { await store.saveWish(w); setState((st) => st && ({ ...st, wishlist: [w, ...st.wishlist] })) }}
+          <Altro state={state} canEdit={perms.canEdit} canDelete={perms.canDelete} onOpen={setSelected} onPhoto={setPhotoWine} onEditWine={setEditing}
+            onSaveWine={async (w) => { const saved = await store.saveWine(w); setState((st) => st && ({ ...st, wines: st.wines.map((x) => x.id === saved.id ? saved : x) })) }}
+            onWish={async (w) => { await store.saveWish(w); setState((st) => st && ({ ...st, wishlist: [w, ...st.wishlist] })) }}
             onDeleteWish={async (id) => { await store.deleteWish(id); setState((st) => st && ({ ...st, wishlist: st.wishlist.filter((x) => x.id !== id) })) }} />
         )}
       </main>
@@ -168,6 +175,9 @@ export default function App() {
         setScanning(false); setScanInfo({ result: d.result, preview: d.preview }); setPendingPhoto(d.photo)
         setEditing(wineFromScan(blankWine(), d.result))
       }} />}
+      {voicing && <VoiceAdd onClose={() => setVoicing(false)} onConfirm={(d: VoiceDraft) => {
+        setVoicing(false); setScanInfo(null); setPendingPhoto(null); setEditing(wineFromVoice(blankWine(), d))
+      }} />}
       {editing && <WineForm wine={editing} scanInfo={scanInfo} onClose={() => { setEditing(null); setScanInfo(null); setPendingPhoto(null) }} onSave={saveWine} />}
     </div>
   )
@@ -177,7 +187,8 @@ function blankWine(): Wine {
   return { id: uid(), name: '', producer: '', vintage: null, type: 'rosso', region: '', denomination: '', grapes: '', quantity: 1, formatMl: 750, purchasePriceCents: null, estimatedValueCents: null, drinkFrom: null, drinkTo: null, location: '', pairings: '', notes: '', valueCheckedAt: null, valueSource: '' }
 }
 
-function Oggi({ state, canEdit, onOpen, onTaste }: { state: CellarState; canEdit: boolean; onOpen: (w: Wine) => void; onTaste: (w: Wine) => void }) {
+function Oggi({ state, canEdit, onOpen, onTaste, onMaintenance }: { state: CellarState; canEdit: boolean; onOpen: (w: Wine) => void; onTaste: (w: Wine) => void; onMaintenance: () => void }) {
+  const maint = maintenanceReport(state)
   const ordered = openNowOrder(state.wines)
   const groups = STATE_ORDER.map((st) => ({ st, wines: ordered.filter((w) => maturityState(w) === st) })).filter((g) => g.wines.length)
   const counts = STATE_ORDER.map((st) => ({ st, n: state.wines.filter((w) => w.quantity > 0 && maturityState(w) === st).reduce((a, w) => a + w.quantity, 0) })).filter((c) => c.n)
@@ -218,6 +229,12 @@ function Oggi({ state, canEdit, onOpen, onTaste }: { state: CellarState; canEdit
         </div>
       ))}
 
+      <div className="hero maintenance-hero">
+        <p className="hero-kicker">🛠️ Manutenzione proattiva</p>
+        <h3>Salute cantina {maint.healthScore}/100</h3>
+        <p className="muted">{maint.alerts.length} alert: {maint.counts.alta} alta priorità, {maint.counts.media} media, {maint.counts.bassa} bassa. Controlli locali immediati, notifiche solo in app.</p>
+        <button className="primary" onClick={onMaintenance}>Apri manutenzione</button>
+      </div>
       <h2>Ultime degustazioni</h2>
       {state.tastings.length === 0
         ? <p className="muted">Nessuna degustazione salvata. Apri una bottiglia e raccontala in «Degusta».</p>
@@ -241,7 +258,7 @@ function WineCard({ wine, tastings, onOpen }: { wine: Wine; tastings?: Tasting[]
   )
 }
 
-function Cantina({ wines, tastings, canEdit, onOpen, onScan }: { wines: Wine[]; tastings: Tasting[]; canEdit: boolean; onOpen: (w: Wine) => void; onScan: () => void }) {
+function Cantina({ wines, tastings, canEdit, onOpen, onScan, onVoice }: { wines: Wine[]; tastings: Tasting[]; canEdit: boolean; onOpen: (w: Wine) => void; onScan: () => void; onVoice: () => void }) {
   const [q, setQ] = useState('')
   const [type, setType] = useState('tutti')
   const [stateFilter, setStateFilter] = useState('tutti')
@@ -259,7 +276,7 @@ function Cantina({ wines, tastings, canEdit, onOpen, onScan }: { wines: Wine[]; 
   return (
     <section>
       <h2>Cantina</h2>
-      {canEdit && <p><button className="primary" onClick={onScan}>📷 Scansiona etichetta</button></p>}
+      {canEdit && <p className="row"><button className="primary" onClick={onVoice}>🎙️ Aggiungi con la voce</button><button onClick={onScan}>📷 Scansiona etichetta</button></p>}
       <div className="filters">
         <input type="search" placeholder="Cerca vino, produttore, regione, posto…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
@@ -435,6 +452,8 @@ function Degusta({ wines, tastings, initialWineId, onSave }: { wines: Wine[]; ta
     readiness: wine ? MATURITY_META[maturityState(wine)].label : '',
   }
   const localSummary = wine ? sommelierSummary(draft, wine) : ''
+  const guidance = wine ? tastingGuidance(wine, step as TastingStep) : null
+  const assessment = wine ? finalAssessment(wine, draft) : null
   const summary = summaryOverride || localSummary
   const feedback = !wine ? 'Scegli una bottiglia: ti guido come in una degustazione AIS, un senso alla volta.'
     : step === 0 ? `${MATURITY_META[maturityState(wine)].icon} ${MATURITY_META[maturityState(wine)].ais}. ${MATURITY_META[maturityState(wine)].advice}`
@@ -449,11 +468,11 @@ function Degusta({ wines, tastings, initialWineId, onSave }: { wines: Wine[]; ta
     try {
       const res = await fetch('/api/sommelier', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ wine, tasting: draft }),
+        body: JSON.stringify({ mode: 'tasting', wine, tasting: draft, guidance, assessment }),
       })
       const data = await res.json().catch(() => ({}))
       if (res.ok && data.summary) { setSummaryOverride(data.summary); setAiNote('Scheda narrativa rifinita dal Sommelier AI.') }
-      else setAiNote('Sommelier AI non configurato su Cloudflare (secret AI_API_KEY): resta la scheda locale, già completa.')
+      else setAiNote('Sommelier AI non configurato su Cloudflare (Secret AI_API_KEY oppure MODEL_API_KEY): resta guida e scheda locale, già complete.')
     } catch { setAiNote('API non raggiungibile in locale/demo: resta la scheda locale, già completa.') }
     finally { setAiBusy(false) }
   }
@@ -490,6 +509,12 @@ function Degusta({ wines, tastings, initialWineId, onSave }: { wines: Wine[]; ta
             ))}
           </ol>
           <div className="progress"><span style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} /></div>
+          {guidance && <div className="ai-guidance" aria-live="polite">
+            <p className="hero-kicker">🤖 Sommelier AI locale · {guidance.title}</p>
+            <p>{guidance.prompt}</p>
+            <div className="chips">{guidance.expected.map((x) => <span key={x} className={aromas.includes(x) ? 'chip on' : 'chip expected'}>{x}{aromas.includes(x) ? ' ✓' : ''}</span>)}</div>
+            <ul>{guidance.questions.map((q) => <li key={q}>{q}</li>)}</ul>
+          </div>}
 
           {step === 0 && (
             <fieldset><legend>Preparazione e servizio</legend>
@@ -556,6 +581,13 @@ function Degusta({ wines, tastings, initialWineId, onSave }: { wines: Wine[]; ta
               <div className="summary-box">
                 <p className="hero-kicker">📜 Scheda del sommelier</p>
                 <p>{summary}</p>
+                {assessment && <div className="assessment">
+                  <p><strong>Voto suggerito: {assessment.suggestedScore}/5</strong> — {assessment.rationale} Decidi tu con le stelle.</p>
+                  <p>{assessment.expectedVsObserved}</p>
+                  <p>{assessment.evolution}</p>
+                  <p>{assessment.pairing}</p>
+                  {score == null && <button type="button" onClick={() => setScore(assessment.suggestedScore)}>Usa voto suggerito</button>}
+                </div>}
                 <button type="button" disabled={aiBusy} onClick={askAi}>{aiBusy ? 'Il Sommelier AI sta scrivendo…' : '✨ Rifinisci con Sommelier AI'}</button>
                 {aiNote && <p className="muted small">{aiNote}</p>}
               </div>
@@ -627,7 +659,7 @@ function Abbinamenti({ wines, onOpen }: { wines: Wine[]; onOpen: (w: Wine) => vo
   )
 }
 
-function Altro({ state, canEdit, canDelete, onWish, onDeleteWish }: { state: CellarState; canEdit: boolean; canDelete: boolean; onWish: (w: Wish) => Promise<void>; onDeleteWish: (id: string) => Promise<void> }) {
+function Altro({ state, canEdit, canDelete, onOpen, onPhoto, onEditWine, onSaveWine, onWish, onDeleteWish }: { state: CellarState; canEdit: boolean; canDelete: boolean; onOpen: (w: Wine) => void; onPhoto: (w: Wine) => void; onEditWine: (w: Wine) => void; onSaveWine: (w: Wine) => Promise<void>; onWish: (w: Wish) => Promise<void>; onDeleteWish: (id: string) => Promise<void> }) {
   const s = stats(state.wines)
   const profile = tasteProfile(state.tastings, state.wines)
   const by = (key: (w: Wine) => string) => {
@@ -678,6 +710,7 @@ function Altro({ state, canEdit, canDelete, onWish, onDeleteWish }: { state: Cel
         </div>
       ))}
 
+      <MaintenanceSection state={state} canEdit={canEdit} onOpen={onOpen} onPhoto={onPhoto} onEditWine={onEditWine} onSaveWine={onSaveWine} />
       <CollaboratorsSection />
       <h2>Dati</h2>
       <p className="muted">{isDemoMode
@@ -689,6 +722,87 @@ function Altro({ state, canEdit, canDelete, onWish, onDeleteWish }: { state: Cel
         const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'cantinero-export.json'; a.click()
       }}>Esporta JSON</button>
     </section>
+  )
+}
+
+
+function MaintenanceSection({ state, canEdit, onOpen, onPhoto, onEditWine, onSaveWine }: {
+  state: CellarState; canEdit: boolean; onOpen: (w: Wine) => void; onPhoto: (w: Wine) => void
+  onEditWine: (w: Wine) => void; onSaveWine: (w: Wine) => Promise<void>
+}) {
+  const report = useMemo(() => maintenanceReport(state), [state])
+  const [filter, setFilter] = useState<'tutte' | 'alta' | 'media' | 'bassa'>('tutte')
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiText, setAiText] = useState('')
+  const [msg, setMsg] = useState('')
+  const previous = useMemo(() => {
+    try { return JSON.parse(localStorage.getItem('cantinero-maintenance-check') ?? 'null') as { checkedAt: string; alertIds: string[] } | null }
+    catch { return null }
+  }, [])
+  const weekly = weeklySummary(report, previous)
+  const markChecked = () => {
+    localStorage.setItem('cantinero-maintenance-check', JSON.stringify({ checkedAt: new Date().toISOString(), alertIds: report.alerts.map((a) => a.id) }))
+    setMsg('Controllo registrato: il prossimo riepilogo settimanale confronterà i nuovi alert. Notifiche solo in app, nessuna push.')
+  }
+  const act = async (alert: MaintenanceAlert) => {
+    const wine = state.wines.find((w) => w.id === alert.wineId)
+    if (!wine) return
+    if (alert.action === 'photo') return onPhoto(wine)
+    if (alert.action === 'edit' || alert.action === 'edit-window') {
+      return onEditWine(alert.suggestedWindow ? { ...wine, ...alert.suggestedWindow } : wine)
+    }
+    if (alert.action === 'verify' && canEdit) {
+      const today = new Date().toISOString().slice(0, 10)
+      await onSaveWine({ ...wine, valueCheckedAt: today, notes: `${wine.notes}${wine.notes ? '\n' : ''}Verificata ${today} (manutenzione proattiva).` })
+      setMsg(`${wine.name} segnata verificata oggi.`)
+      return
+    }
+    onOpen(wine)
+  }
+  const askAi = async () => {
+    setAiBusy(true); setAiText('')
+    try {
+      const res = await fetch('/api/sommelier', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'maintenance', maintenance: { healthScore: report.healthScore, counts: report.counts, alerts: report.alerts.slice(0, 30) } }) })
+      const data = await res.json().catch(() => ({}))
+      setAiText(res.ok && data.summary ? data.summary : 'AI non configurata (Secret AI_API_KEY oppure MODEL_API_KEY): restano gli alert locali trasparenti qui sotto.')
+    } catch { setAiText('API non raggiungibile in locale/demo: restano gli alert locali trasparenti qui sotto.') }
+    finally { setAiBusy(false) }
+  }
+  const shown = report.alerts.filter((a) => filter === 'tutte' || a.priority === filter)
+  return (
+    <>
+      <h2>🛠️ Manutenzione proattiva</h2>
+      <div className="hero maintenance-hero">
+        <p className="hero-kicker">Salute cantina</p>
+        <h3>{report.healthScore}/100</h3>
+        <p className="muted">{report.alerts.length} alert · {report.counts.alta} alta · {report.counts.media} media · {report.counts.bassa} bassa priorità.</p>
+        <p className="muted">Riepilogo settimanale in app: {weekly.lastCheck ? `ultimo controllo ${weekly.lastCheck.slice(0, 10)}, ${weekly.newAlerts} nuovi alert${weekly.due ? ' — controllo settimanale dovuto' : ''}.` : 'primo controllo, registra per confrontare la prossima settimana.'} Nessuna notifica push.</p>
+        <div className="row wrap">
+          <button className="primary" onClick={markChecked}>Registra controllo</button>
+          <button disabled={aiBusy} onClick={askAi}>{aiBusy ? 'AI sta analizzando…' : '✨ Suggerimenti AI manutenzione'}</button>
+        </div>
+        {msg && <p className="banner">{msg}</p>}
+        {aiText && <p className="ais-note">{aiText}</p>}
+      </div>
+      <div className="chips">
+        {(['tutte', 'alta', 'media', 'bassa'] as const).map((f) => (
+          <button key={f} type="button" className={filter === f ? 'chip on' : 'chip'} onClick={() => setFilter(f)}>{f === 'tutte' ? `Tutte (${report.alerts.length})` : `${f} (${report.counts[f]})`}</button>
+        ))}
+      </div>
+      {shown.length === 0 ? <p className="muted">Nessun alert in questa priorità: cantina in forma.</p> : shown.map((a) => (
+        <div className={`card static alert-${a.priority}`} key={a.id}>
+          <span className="card-main">
+            <strong>{a.priority === 'alta' ? '🔴' : a.priority === 'media' ? '🟠' : '🟡'} {a.title}</strong>
+            <small>{a.category} · priorità {a.priority}</small>
+            <small>{a.detail}</small>
+          </span>
+          <button onClick={() => void act(a)} disabled={!canEdit && a.action !== 'open'}>
+            {a.action === 'photo' ? 'Trova foto' : a.action === 'edit-window' ? 'Correggi finestra' : a.action === 'verify' ? 'Segna verificata' : a.action === 'edit' ? 'Correggi' : 'Apri scheda'}
+          </button>
+        </div>
+      ))}
+    </>
   )
 }
 

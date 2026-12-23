@@ -57,27 +57,73 @@ export default {
     const url = new URL(req.url)
     if (url.pathname === '/api/alexa' && req.method === 'POST') return handleAlexa(req, env)
     if (url.pathname === '/api/sommelier' && req.method === 'POST') {
-      if (!env.AI_API_KEY) return json({ error: 'IA non configurata: usa il sommelier locale.' }, 501)
-      let payload: { wine?: unknown; tasting?: unknown }
+      const provider = env.AI_API_KEY
+        ? { key: env.AI_API_KEY, base: (env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, ''), model: env.AI_MODEL || 'gpt-4o-mini' }
+        : env.MODEL_API_KEY
+          ? { key: env.MODEL_API_KEY, base: 'https://api.meta.ai/v1', model: 'muse-spark-1.3' }
+          : null
+      if (!provider) return json({ error: 'IA non configurata: imposta Secret AI_API_KEY oppure MODEL_API_KEY. Resta il sommelier locale.' }, 501)
+      let payload: { mode?: unknown; wine?: unknown; tasting?: unknown; guidance?: unknown; assessment?: unknown; maintenance?: unknown }
       try { payload = await req.json() } catch { return json({ error: 'JSON non valido' }, 400) }
-      const base = (env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '')
-      const res = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${env.AI_API_KEY}`, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model: env.AI_MODEL || 'gpt-4o-mini',
-          temperature: 0.7,
-          max_tokens: 500,
-          messages: [
-            { role: 'system', content: 'Sei un sommelier AIS italiano. Scrivi una scheda di degustazione narrativa, precisa e sensoriale, in italiano, massimo 180 parole. Usa terminologia AIS: stato evolutivo, prontezza, equilibrio, persistenza, longevità. Non inventare dati non forniti.' },
-            { role: 'user', content: `Vino: ${JSON.stringify(payload.wine ?? {})}\nDegustazione: ${JSON.stringify(payload.tasting ?? {})}` },
-          ],
-        }),
-      })
-      if (!res.ok) return json({ error: `Provider IA: HTTP ${res.status}` }, 502)
-      const data = (await res.json()) as { choices?: { message?: { content?: string } }[] }
-      const summary = data.choices?.[0]?.message?.content?.trim()
-      return summary ? json({ summary }) : json({ error: 'Risposta IA vuota' }, 502)
+      const mode = payload.mode === 'maintenance' ? 'maintenance' : 'tasting'
+      const system = mode === 'maintenance'
+        ? 'Sei il manutentore proattivo di una cantina privata. Dai suggerimenti concreti e prioritari in italiano, massimo 220 parole, basati solo sugli alert forniti: cosa aprire, cosa verificare, cosa correggere. Non inventare bottiglie o dati.'
+        : 'Sei un sommelier AIS italiano. Scrivi feedback di degustazione in italiano, massimo 240 parole: scheda narrativa sensoriale, confronto con le attese, evoluzione prevista, abbinamento e voto suggerito motivato (l\'utente decide). Terminologia AIS: stato evolutivo, prontezza, equilibrio, persistenza, longevità. Non inventare dati non forniti.'
+      const user = mode === 'maintenance'
+        ? `Manutenzione cantina: ${JSON.stringify(payload.maintenance ?? {})}`
+        : `Vino: ${JSON.stringify(payload.wine ?? {})}\nDegustazione: ${JSON.stringify(payload.tasting ?? {})}\nAttese locali: ${JSON.stringify(payload.guidance ?? {})}\nValutazione locale: ${JSON.stringify(payload.assessment ?? {})}`
+      try {
+        const res = await fetch(`${provider.base}/chat/completions`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${provider.key}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ model: provider.model, temperature: 0.6, max_tokens: 700,
+            messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }),
+        })
+        if (!res.ok) return json({ error: `Provider IA: HTTP ${res.status}` }, 502)
+        const data = (await res.json()) as { choices?: { message?: { content?: string } }[] }
+        const summary = data.choices?.[0]?.message?.content?.trim()
+        return summary ? json({ summary, mode }) : json({ error: 'Risposta IA vuota' }, 502)
+      } catch (e) {
+        return json({ error: e instanceof Error ? `Sommelier AI non riuscito: ${e.message}` : 'Sommelier AI non riuscito' }, 502)
+      }
+    }
+
+
+    if (url.pathname === '/api/scan-label' && req.method === 'POST') {
+      const provider = env.AI_API_KEY
+        ? { key: env.AI_API_KEY, base: (env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, ''), model: env.AI_MODEL || 'gpt-4o-mini' }
+        : env.MODEL_API_KEY
+          ? { key: env.MODEL_API_KEY, base: 'https://api.meta.ai/v1', model: 'muse-spark-1.3' }
+          : null
+      if (!provider) return json({ error: 'Scansione IA non configurata: imposta in Cloudflare il Secret AI_API_KEY (provider OpenAI-compatibile, opz. AI_BASE_URL/AI_MODEL) oppure MODEL_API_KEY (Meta Model API).' }, 501)
+      let payload: { image?: unknown }
+      try { payload = await req.json() } catch { return json({ error: 'JSON non valido' }, 400) }
+      const image = typeof payload.image === 'string' ? payload.image : ''
+      if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image) || image.length > 8_000_000)
+        return json({ error: 'Immagine non valida o troppo grande (max ~6 MB, JPEG/PNG/WebP).' }, 400)
+      try {
+        const res = await fetch(`${provider.base}/chat/completions`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${provider.key}`, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            model: provider.model, temperature: 0, max_tokens: 700,
+            messages: [
+              { role: 'system', content: SCAN_PROMPT },
+              { role: 'user', content: [
+                { type: 'text', text: 'Estrai i dati da questa etichetta di vino.' },
+                { type: 'image_url', image_url: { url: image } },
+              ] },
+            ],
+          }),
+        })
+        if (!res.ok) return json({ error: `Provider IA: HTTP ${res.status}` }, 502)
+        const data = (await res.json()) as { choices?: { message?: { content?: string } }[] }
+        const content = data.choices?.[0]?.message?.content
+        if (!content) return json({ error: 'Risposta IA vuota' }, 502)
+        return json({ result: parseScanLabel(content) })
+      } catch (e) {
+        return json({ error: e instanceof Error ? `Scansione non riuscita: ${e.message}` : 'Scansione non riuscita' }, 502)
+      }
     }
 
 
