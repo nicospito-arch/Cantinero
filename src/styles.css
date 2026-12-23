@@ -144,7 +144,9 @@ legend { padding: 0 8px; font-weight: 650; color: var(--text); }
   box-shadow: var(--shadow); font-weight: 400;
 }
 button.card:hover { border-color: var(--border-strong); }
-.card.static { cursor: default; }
+.card.static { cursor: default; flex-wrap: wrap; }
+.card.static .card-main { flex: 1 1 180px; }
+.card.static select { max-width: 100%; }
 .card-main { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .card-main strong { font-size: 1.02rem; font-weight: 620; letter-spacing: -.012em; overflow-wrap: anywhere; }
 .card-main small { color: var(--muted); font-size: .88rem; }
@@ -205,7 +207,7 @@ button.card:hover { border-color: var(--border-strong); }
   position: fixed; inset: auto 0 0 0; max-height: 93dvh; overflow: auto;
   background: var(--surface); border: 1px solid var(--border); border-bottom: none;
   border-radius: 26px 26px 0 0;
-  padding: 30px 22px calc(24px + env(safe-area-inset-bottom));
+  padding: 30px 22px calc(88px + env(safe-area-inset-bottom)); scroll-padding-bottom: 88px;
   z-index: 30; box-shadow: var(--shadow-sheet);
   overscroll-behavior: contain;
 }
@@ -343,9 +345,9 @@ button.google { background: var(--surface); border-color: var(--border); color: 
   scrollbar-width: none;
 }
 .steps::-webkit-scrollbar { display: none; }
-.steps li { flex: 1; min-width: max-content; }
+.steps li { flex: 1 1 0; min-width: 0; }
 .step {
-  width: 100%; border-radius: 999px; padding: 10px 14px; font-size: .88rem;
+  width: 100%; border-radius: 999px; padding: 10px 6px; font-size: .82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   color: var(--muted); background: transparent; border-color: transparent; box-shadow: none;
 }
 .step.on { background: var(--surface); color: var(--text); font-weight: 650; box-shadow: 0 1px 4px rgba(60, 42, 28, .10); }

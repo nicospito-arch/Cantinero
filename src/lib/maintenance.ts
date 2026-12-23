@@ -69,7 +69,7 @@ export function maintenanceReport(state: CellarState, now = new Date()): Mainten
     if (w.quantity > 0) {
       const checked = w.valueCheckedAt ? new Date(w.valueCheckedAt) : null
       if (w.estimatedValueCents == null || !checked || Number.isNaN(checked.getTime()) || monthsBetween(checked, now) > 6)
-        add({ id: `valore:${w.id}`, wineId: w.id, priority: 'bassa', category: 'Valore', title: `${label}: valore da aggiornare`, detail: w.estimatedValueCents == null ? 'Nessun valore stimato.' : `Ultima verifica ${w.valueCheckedAt}: oltre 6 mesi.`, action: 'verify' })
+        add({ id: `valore:${w.id}`, wineId: w.id, priority: 'bassa', category: 'Valore', title: `${label}: valore da aggiornare`, detail: w.estimatedValueCents == null ? 'Nessun valore stimato.' : w.valueCheckedAt ? `Ultima verifica ${w.valueCheckedAt}: oltre 6 mesi.` : 'Valore stimato senza data di verifica.', action: 'verify' })
     }
     if (w.quantity > 0 && !w.location.trim())
       add({ id: `posizione:${w.id}`, wineId: w.id, priority: 'bassa', category: 'Posizione', title: `${label}: posizione mancante`, detail: 'Assegna posto/scaffale per ritrovarla subito.', action: 'edit' })

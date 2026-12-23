@@ -276,7 +276,7 @@ function WineCard({ wine, tastings, onOpen }: { wine: Wine; tastings?: Tasting[]
   const rating = tastings ? personalRating(wine.id, tastings) : null
   return (
     <button className="card" onClick={() => onOpen(wine)}>
-      {wine.photoUrl ? <img className="card-photo" src={wine.photoUrl} alt="" /> : <span className="bottle-placeholder" aria-hidden><Icon name="bottle" /></span>}
+      {wine.photoUrl ? <img className="card-photo" src={wine.photoUrl} alt="" loading="lazy" decoding="async" /> : <span className="bottle-placeholder" aria-hidden><Icon name="bottle" /></span>}
       <span className="card-main">
         <strong>{wine.name}{wine.vintage ? ` ${wine.vintage}` : ''}</strong>
         <small>{[wine.producer, wine.denomination || wine.region, wine.location].filter(Boolean).join(' · ')}</small>
@@ -369,7 +369,7 @@ function WineDetail({ wine, canEdit, canDelete, tastings, onClose, onEdit, onAdj
       <p className="muted">{[wine.producer, wine.denomination, wine.region].filter(Boolean).join(' · ')}</p>
       <p><MaturityBadge wine={wine} big /> {rating != null && <span className="rating">★ {rating.toFixed(1)} tuo voto ({mine.length} degustazioni)</span>}</p>
       <p className="ais-note"><strong>{meta.ais}.</strong> {meta.advice}</p>
-      {wine.photoUrl && <div className="detail-photo checker"><img src={wine.photoUrl} alt={`Bottiglia ${wine.name}`} /></div>}
+      {wine.photoUrl && <div className="detail-photo checker"><img src={wine.photoUrl} alt={`Bottiglia ${wine.name}`} decoding="async" /></div>}
       {canEdit && <div className="row"><button onClick={onPhoto}><Icon name="camera" /> {wine.photoUrl ? 'Cambia foto' : 'Trova foto'}</button></div>}
       <MaturityCurve wine={wine} />
       <dl>
@@ -459,7 +459,7 @@ function Degusta({ wines, tastings, initialWineId, onSave }: { wines: Wine[]; ta
   const [aromas, setAromas] = useState<string[]>([])
   const [free, setFree] = useState({ visual: '', nose: '', palate: '', notes: '', occasion: '', food: '' })
   const [rebuy, setRebuy] = useState<Tasting['rebuy']>('')
-  const [scale, setScale] = useState(true)
+  const [scale, setScale] = useState(false)
   const [done, setDone] = useState('')
   const [aiBusy, setAiBusy] = useState(false)
   const [aiNote, setAiNote] = useState('')
