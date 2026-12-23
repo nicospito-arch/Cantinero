@@ -10,6 +10,8 @@ import { isDemoMode } from './lib/supabase'
 import { phaseAfterLoad, type AppPhase } from './lib/auth-state'
 import type { CellarState, Tasting, Wine, Wish } from './lib/types'
 import { PhotoFinder } from './PhotoFinder'
+import { LabelScanner, type ScanDraft } from './LabelScanner'
+import { wineFromScan, type ScanLabelResult } from './lib/scan-label'
 import { finalAssessment, tastingGuidance, type TastingStep } from './lib/ai-guidance'
 import { maintenanceReport, weeklySummary, type MaintenanceAlert } from './lib/maintenance'
 import { ROLE_LABEL, inviteError, inviteText, permissions, type Collaborator, type GuestRole, type PendingInvite } from './lib/collaborators'
@@ -45,6 +47,9 @@ export default function App() {
   const [editing, setEditing] = useState<Wine | null>(null)
   const [tasteWineId, setTasteWineId] = useState('')
   const [photoWine, setPhotoWine] = useState<Wine | null>(null)
+  const [scanning, setScanning] = useState(false)
+  const [scanInfo, setScanInfo] = useState<{ result: ScanLabelResult; preview: string } | null>(null)
+  const [pendingPhoto, setPendingPhoto] = useState<Blob | null>(null)
 
   const loadingRef = useRef(false)
   const reload = useCallback(async () => {
@@ -95,7 +100,8 @@ export default function App() {
   const perms = permissions(store.activeRole)
   const switchCellar = async (ownerId: string) => { store.setActiveCellar(ownerId); setSelected(null); setEditing(null); setPhotoWine(null); await reload() }
   const saveWine = async (w: Wine) => {
-    const saved = await store.saveWine(w)
+    let saved = await store.saveWine(w)
+    if (pendingPhoto) { try { saved = await store.saveWinePhoto(saved, pendingPhoto) } catch { /* scheda salvata, foto riprovabile da Trova foto */ } setPendingPhoto(null); setScanInfo(null) }
     setState((st) => st && ({ ...st, wines: st.wines.some((x) => x.id === w.id) ? st.wines.map((x) => x.id === w.id ? saved : x) : [...st.wines, saved] }))
     setEditing(null); setSelected(saved)
   }
@@ -108,7 +114,7 @@ export default function App() {
           <h1>Cantinero</h1>
           <p>{s.bottles} bottiglie · {s.references} referenze · valore {eur(s.totalValueCents)} su {s.valuedBottles} valutate</p>
         </div>
-        {perms.canEdit && <button className="primary" onClick={() => setEditing(blankWine())}>+ Bottiglia</button>}
+        {perms.canEdit && <div className="row"><button onClick={() => setScanning(true)}>📷 Scansiona etichetta</button><button className="primary" onClick={() => { setScanInfo(null); setPendingPhoto(null); setEditing(blankWine()) }}>+ Bottiglia</button></div>}
       </header>
       {!isDemoMode && store.cellars.length > 1 && (
         <label className="cellar-switch">Cantina
@@ -123,7 +129,7 @@ export default function App() {
 
       <main>
         {tab === 'oggi' && <Oggi state={state} canEdit={perms.canEdit} onOpen={setSelected} onTaste={(w) => { setTasteWineId(w.id); setTab('degusta') }} onMaintenance={() => setTab('altro')} />}
-        {tab === 'cantina' && <Cantina wines={state.wines} tastings={state.tastings} onOpen={setSelected} />}
+        {tab === 'cantina' && <Cantina wines={state.wines} tastings={state.tastings} canEdit={perms.canEdit} onOpen={setSelected} onScan={() => setScanning(true)} />}
         {tab === 'degusta' && !perms.canEdit && (
           <section><h2>🍷 Degustazioni</h2><p className="banner">Sola lettura: puoi leggere lo storico, ma non salvare nuove degustazioni in questa cantina.</p>
           {state.tastings.length === 0 ? <p className="muted">Ancora nessuna degustazione.</p> : state.tastings.map((t) => <TastingRow key={t.id} t={t} />)}</section>
@@ -162,7 +168,11 @@ export default function App() {
       {photoWine && <PhotoFinder wine={photoWine} onClose={() => setPhotoWine(null)} onSaved={(w) => {
         setState((st) => st && ({ ...st, wines: st.wines.map((x) => x.id === w.id ? w : x) })); setSelected(w)
       }} />}
-      {editing && <WineForm wine={editing} onClose={() => setEditing(null)} onSave={saveWine} />}
+      {scanning && <LabelScanner onClose={() => setScanning(false)} onResult={(d: ScanDraft) => {
+        setScanning(false); setScanInfo({ result: d.result, preview: d.preview }); setPendingPhoto(d.photo)
+        setEditing(wineFromScan(blankWine(), d.result))
+      }} />}
+      {editing && <WineForm wine={editing} scanInfo={scanInfo} onClose={() => { setEditing(null); setScanInfo(null); setPendingPhoto(null) }} onSave={saveWine} />}
     </div>
   )
 }
@@ -242,7 +252,7 @@ function WineCard({ wine, tastings, onOpen }: { wine: Wine; tastings?: Tasting[]
   )
 }
 
-function Cantina({ wines, tastings, onOpen }: { wines: Wine[]; tastings: Tasting[]; onOpen: (w: Wine) => void }) {
+function Cantina({ wines, tastings, canEdit, onOpen, onScan }: { wines: Wine[]; tastings: Tasting[]; canEdit: boolean; onOpen: (w: Wine) => void; onScan: () => void }) {
   const [q, setQ] = useState('')
   const [type, setType] = useState('tutti')
   const [stateFilter, setStateFilter] = useState('tutti')
@@ -260,6 +270,7 @@ function Cantina({ wines, tastings, onOpen }: { wines: Wine[]; tastings: Tasting
   return (
     <section>
       <h2>Cantina</h2>
+      {canEdit && <p><button className="primary" onClick={onScan}>📷 Scansiona etichetta</button></p>}
       <div className="filters">
         <input type="search" placeholder="Cerca vino, produttore, regione, posto…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
@@ -358,27 +369,30 @@ function WineDetail({ wine, canEdit, canDelete, tastings, onClose, onEdit, onAdj
   )
 }
 
-function WineForm({ wine, onClose, onSave }: { wine: Wine; onClose: () => void; onSave: (w: Wine) => Promise<void> }) {
+function WineForm({ wine, scanInfo, onClose, onSave }: { wine: Wine; scanInfo?: { result: ScanLabelResult; preview: string } | null; onClose: () => void; onSave: (w: Wine) => Promise<void> }) {
   const [f, setF] = useState(wine)
   const set = (k: keyof Wine, v: string) => setF((prev) => ({ ...prev, [k]: v }))
   const num = (k: keyof Wine, v: string) => setF((prev) => ({ ...prev, [k]: v === '' ? null : Number(v) }))
+  const unc = (k: string) => scanInfo?.result.uncertainFields.includes(k) ? 'uncertain' : undefined
   const money = (k: 'purchasePriceCents' | 'estimatedValueCents', v: string) =>
     setF((prev) => ({ ...prev, [k]: v === '' ? null : Math.round(Number(v.replace(',', '.')) * 100) }))
   return (
     <form className="sheet" onSubmit={async (e) => { e.preventDefault(); await onSave(f) }}>
       <button type="button" className="close" onClick={onClose} aria-label="Chiudi">×</button>
       <h2>{wine.name ? 'Modifica bottiglia' : 'Nuova bottiglia'}</h2>
-      <label>Nome *<input required value={f.name} onChange={(e) => set('name', e.target.value)} /></label>
-      <label>Produttore<input value={f.producer} onChange={(e) => set('producer', e.target.value)} /></label>
+      {scanInfo && <div className="scan-result"><img src={scanInfo.preview} alt="Etichetta scansionata" /><p>✨ Identificata con confidenza <strong>{Math.round(scanInfo.result.confidence * 100)}%</strong>. Controlla i campi evidenziati in giallo: sono incerti o illeggibili, correggili prima di salvare.</p></div>}
+      <label className={unc('name')}>Nome *<input required value={f.name} onChange={(e) => set('name', e.target.value)} /></label>
+      <label className={unc('producer')}>Produttore<input value={f.producer} onChange={(e) => set('producer', e.target.value)} /></label>
       <div className="grid2">
-        <label>Annata<input type="number" value={f.vintage ?? ''} onChange={(e) => num('vintage', e.target.value)} /></label>
-        <label>Tipologia<select value={f.type} onChange={(e) => set('type', e.target.value)}>
+        <label className={unc('vintage')}>Annata<input type="number" value={f.vintage ?? ''} onChange={(e) => num('vintage', e.target.value)} /></label>
+        <label className={unc('type')}>Tipologia<select value={f.type} onChange={(e) => set('type', e.target.value)}>
           {Object.entries(TYPE_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-        <label>Regione<input value={f.region} onChange={(e) => set('region', e.target.value)} /></label>
-        <label>Denominazione<input value={f.denomination} onChange={(e) => set('denomination', e.target.value)} /></label>
-        <label>Vitigni<input value={f.grapes} onChange={(e) => set('grapes', e.target.value)} /></label>
+        <label className={unc('region')}>Regione<input value={f.region} onChange={(e) => set('region', e.target.value)} /></label>
+        <label className={unc('denomination')}>Denominazione<input value={f.denomination} onChange={(e) => set('denomination', e.target.value)} /></label>
+        <label className={unc('grapes')}>Vitigni<input value={f.grapes} onChange={(e) => set('grapes', e.target.value)} /></label>
         <label>Quantità<input type="number" min="0" value={f.quantity} onChange={(e) => num('quantity', e.target.value)} /></label>
-        <label>Formato ml<input type="number" value={f.formatMl} onChange={(e) => num('formatMl', e.target.value)} /></label>
+        <label className={unc('formatMl')}>Formato ml<input type="number" value={f.formatMl} onChange={(e) => num('formatMl', e.target.value)} /></label>
+        <label className={unc('alcohol')}>Alcol % vol<input type="number" step="0.1" min="0" max="30" value={f.alcohol ?? ''} onChange={(e) => num('alcohol', e.target.value)} /></label>
         <label>Posizione<input value={f.location} onChange={(e) => set('location', e.target.value)} placeholder="Posto 12" /></label>
         <label>Prezzo acquisto €<input inputMode="decimal" defaultValue={f.purchasePriceCents != null ? f.purchasePriceCents / 100 : ''} onChange={(e) => money('purchasePriceCents', e.target.value)} /></label>
         <label>Valore stimato €<input inputMode="decimal" defaultValue={f.estimatedValueCents != null ? f.estimatedValueCents / 100 : ''} onChange={(e) => money('estimatedValueCents', e.target.value)} /></label>

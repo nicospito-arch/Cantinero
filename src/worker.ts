@@ -6,6 +6,7 @@
  */
 import { validateImageUrl, type PhotoCandidate } from './lib/photo-core'
 import { handleAlexa } from './lib/alexa'
+import { parseScanLabel, SCAN_PROMPT } from './lib/scan-label'
 
 interface Env {
   ASSETS: { fetch: (req: Request) => Promise<Response> }
@@ -87,6 +88,43 @@ export default {
       }
     }
 
+
+    if (url.pathname === '/api/scan-label' && req.method === 'POST') {
+      const provider = env.AI_API_KEY
+        ? { key: env.AI_API_KEY, base: (env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, ''), model: env.AI_MODEL || 'gpt-4o-mini' }
+        : env.MODEL_API_KEY
+          ? { key: env.MODEL_API_KEY, base: 'https://api.meta.ai/v1', model: 'muse-spark-1.3' }
+          : null
+      if (!provider) return json({ error: 'Scansione IA non configurata: imposta in Cloudflare il Secret AI_API_KEY (provider OpenAI-compatibile, opz. AI_BASE_URL/AI_MODEL) oppure MODEL_API_KEY (Meta Model API).' }, 501)
+      let payload: { image?: unknown }
+      try { payload = await req.json() } catch { return json({ error: 'JSON non valido' }, 400) }
+      const image = typeof payload.image === 'string' ? payload.image : ''
+      if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image) || image.length > 8_000_000)
+        return json({ error: 'Immagine non valida o troppo grande (max ~6 MB, JPEG/PNG/WebP).' }, 400)
+      try {
+        const res = await fetch(`${provider.base}/chat/completions`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${provider.key}`, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            model: provider.model, temperature: 0, max_tokens: 700,
+            messages: [
+              { role: 'system', content: SCAN_PROMPT },
+              { role: 'user', content: [
+                { type: 'text', text: 'Estrai i dati da questa etichetta di vino.' },
+                { type: 'image_url', image_url: { url: image } },
+              ] },
+            ],
+          }),
+        })
+        if (!res.ok) return json({ error: `Provider IA: HTTP ${res.status}` }, 502)
+        const data = (await res.json()) as { choices?: { message?: { content?: string } }[] }
+        const content = data.choices?.[0]?.message?.content
+        if (!content) return json({ error: 'Risposta IA vuota' }, 502)
+        return json({ result: parseScanLabel(content) })
+      } catch (e) {
+        return json({ error: e instanceof Error ? `Scansione non riuscita: ${e.message}` : 'Scansione non riuscita' }, 502)
+      }
+    }
 
     if (url.pathname === '/api/bottle-photo' && req.method === 'GET') {
       const q = (url.searchParams.get('q') ?? '').trim().slice(0, 160)
