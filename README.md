@@ -327,7 +327,7 @@ database simile a Oeni, partendo dai vini realmente incontrati.
 Installazione/migrazione:
 
 1. Esegui `supabase/schema.sql` in Supabase Dashboard → SQL Editor.
-2. Esegui `supabase/catalog-seed.sql` nello stesso SQL Editor.
+2. Esegui in ordine `supabase/catalog-seed-1.sql`, `catalog-seed-2.sql`, `catalog-seed-3.sql` e `catalog-seed-4.sql` nello stesso SQL Editor.
 3. Ricarica Cantinero e prova la ricerca "i crinali primitivo di manduria":
    i candidati con badge "Catalogo" arrivano dal database locale.
 
@@ -344,5 +344,5 @@ Per rigenerare o allargare il seed (per esempio Francia, Spagna, Germania):
 node scripts/import-openfoodfacts.mjs italy france spain germany
 ```
 
-poi riesegui `supabase/catalog-seed.sql`. L'import è idempotente e non azzera
+poi riesegui i file `supabase/catalog-seed-*.sql` generati. L'import è idempotente e non azzera
 le conferme accumulate dagli utenti.
