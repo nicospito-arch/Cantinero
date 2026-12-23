@@ -33,6 +33,25 @@ const TABS: { id: Tab; label: string }[] = [
 const TYPE_LABEL: Record<Wine['type'], string> = { rosso: 'Rosso', bianco: 'Bianco', rosato: 'Rosato', spumante: 'Spumante', dolce: 'Dolce', altro: 'Altro' }
 const STATE_ORDER: MaturityState[] = ['oltre', 'declino', 'matura', 'apogeo', 'pronta', 'affinamento', 'giovane', 'ignota']
 
+
+/** Conferma in-app in due tocchi: window.confirm non è affidabile in PWA/webview. */
+function ConfirmButton({ label, confirmLabel, className, onConfirm }: {
+  label: string; confirmLabel: string; className?: string; onConfirm: () => void
+}) {
+  const [armed, setArmed] = useState(false)
+  useEffect(() => {
+    if (!armed) return
+    const t = setTimeout(() => setArmed(false), 4000)
+    return () => clearTimeout(t)
+  }, [armed])
+  return (
+    <button type="button" className={className} aria-live="polite"
+      onClick={() => { if (armed) { setArmed(false); onConfirm() } else setArmed(true) }}>
+      {armed ? confirmLabel : label}
+    </button>
+  )
+}
+
 export function MaturityBadge({ wine, big }: { wine: Wine; big?: boolean }) {
   const st = maturityState(wine)
   const m = MATURITY_META[st]
@@ -379,7 +398,7 @@ function WineDetail({ wine, canEdit, canDelete, tastings, onClose, onEdit, onAdj
       <div className="row">
         {canEdit && <button className="primary" onClick={onTaste} disabled={wine.quantity === 0}><Icon name="glass" /> Degusta con il Sommelier</button>}
         {canEdit && <button onClick={onEdit}>Modifica</button>}
-        {canDelete && <button className="danger" onClick={() => { if (confirm(`Eliminare ${wine.name}?`)) onDelete() }}>Elimina</button>}
+        {canDelete && <ConfirmButton className="danger" label="Elimina" confirmLabel={`Conferma elimina ${wine.name}`} onConfirm={() => void onDelete()} />}
       </div>
     </div>
   )
@@ -878,7 +897,7 @@ function CollaboratorsSection() {
         <div className="card static" key={c.guestId}>
           <span className="card-main"><strong>{c.name || c.email || 'Collaboratore'}</strong><small>{c.email} · attivo</small></span>
           {roleSelect(c.role, (r) => void act(() => store.setCollaboratorRole(c.guestId, r), 'Ruolo aggiornato.'), `Ruolo di ${c.email}`)}
-          <button onClick={() => { if (confirm(`Rimuovere ${c.email} dai collaboratori?`)) void act(() => store.removeCollaborator(c.guestId), 'Collaboratore rimosso.') }}>Rimuovi</button>
+          <ConfirmButton label="Rimuovi" confirmLabel="Conferma rimozione" onConfirm={() => void act(() => store.removeCollaborator(c.guestId), 'Collaboratore rimosso.')} />
         </div>
       ))}
       {invites.map((i) => (
@@ -886,7 +905,7 @@ function CollaboratorsSection() {
           <span className="card-main"><strong>{i.email}</strong><small>invito pendente · in attesa del primo accesso</small></span>
           {roleSelect(i.role, (r) => void act(() => store.setInviteRole(i.id, r), 'Ruolo invito aggiornato.'), `Ruolo invito ${i.email}`)}
           <button onClick={() => void copyInvite(i.email, i.role)}>Copia invito</button>
-          <button onClick={() => { if (confirm(`Revocare l'invito a ${i.email}?`)) void act(() => store.revokeInvite(i.id), 'Invito revocato.') }}>Revoca</button>
+          <ConfirmButton label="Revoca" confirmLabel="Conferma revoca" onConfirm={() => void act(() => store.revokeInvite(i.id), 'Invito revocato.')} />
         </div>
       ))}
       <p className="muted small">Viewer: sola lettura. Editor: aggiunge e modifica bottiglie, degustazioni e foto, ma non elimina bottiglie né gestisce collaboratori.</p>
