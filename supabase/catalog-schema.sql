@@ -48,6 +48,20 @@ alter table public.wine_catalog add column if not exists created_by uuid referen
 create unique index if not exists wine_catalog_source_uidx on public.wine_catalog (source, source_id);
 notify pgrst, 'reload schema';
 
+
+-- Se search_text era una colonna generata (schema legacy), rendila normale:
+-- l'app la mantiene aggiornata a ogni import/conferma.
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'wine_catalog'
+      and column_name = 'search_text' and is_generated = 'ALWAYS'
+  ) then
+    alter table public.wine_catalog alter column search_text drop expression;
+  end if;
+end $$;
+
 create unique index if not exists wine_catalog_barcode_uidx
   on public.wine_catalog (barcode) where barcode is not null and barcode <> '';
 create index if not exists wine_catalog_search_trgm_idx
@@ -81,7 +95,7 @@ returns table (
   format_ml int, alcohol numeric, image_url text, source_url text,
   aliases text[], quality int, confirmations int, score double precision
 )
-language sql stable security invoker set search_path = public as $$
+language sql stable security invoker set search_path = public, extensions as $$
   with q as (
     select lower(regexp_replace(coalesce(query_text, ''), '[^[:alnum:]]+', ' ', 'g')) as text
   ), scored as (
@@ -112,7 +126,7 @@ grant execute on function public.search_wine_catalog(text, int) to authenticated
 drop function if exists public.learn_wine_catalog(jsonb);
 create or replace function public.learn_wine_catalog(payload jsonb)
 returns uuid
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   me uuid := auth.uid();
   catalog_id uuid;
