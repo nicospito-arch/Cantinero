@@ -675,12 +675,12 @@ label.uncertain { color: var(--amber); }
   flex: none; min-height: 54px; padding-inline: 18px;
   background: #fffaf5; color: #8a4d32; border-color: transparent; font-weight: 750;
 }
-.manual-photo-choice {
-  display: grid; gap: 14px; margin: 22px 0 4px; padding: 18px;
+.scan-photo-choice {
+  display: grid; gap: 14px; margin: 18px 0 0; padding: 18px;
   border: 1px solid var(--border); border-radius: 22px; background: var(--surface);
 }
-.manual-photo-choice p { margin: 4px 0 0; color: var(--muted); line-height: 1.45; }
-.manual-photo-preview {
+.scan-photo-choice p { margin: 4px 0 0; color: var(--muted); line-height: 1.45; }
+.scan-photo-preview {
   justify-self: center; max-width: 180px; max-height: 220px; object-fit: contain;
   border-radius: 16px; background: var(--surface2); padding: 10px;
 }

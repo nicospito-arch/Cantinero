@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { contentBounds, hasTransparentBorder, removeBackgroundPixels } from './lib/photo-core'
-import type { ScanLabelResult } from './lib/scan-label'
+import { scanPhotoPreview, scanPhotoSource, type ScanLabelResult, type ScanPhotoMode } from './lib/scan-label'
 import { exactCandidate, mergeCandidateIntoScan, type WineCandidate } from './lib/wine-candidates'
 import { mergeCatalogAndWebCandidates } from './lib/wine-catalog'
 import { store } from './lib/store'
 
 export interface ScanDraft { result: ScanLabelResult; photo: Blob | null; preview: string; catalog?: WineCandidate | null }
 
-type PhotoMode = 'cutout' | 'original' | 'none'
 type Phase = 'camera' | 'identifying' | 'candidates' | 'review'
 
 async function resized(file: File, max: number): Promise<HTMLCanvasElement> {
@@ -53,7 +52,7 @@ async function canvasFromBlob(source: Blob): Promise<HTMLCanvasElement> {
   return c
 }
 
-const PHOTO_MODES: { id: PhotoMode; label: string }[] = [
+const PHOTO_MODES: { id: ScanPhotoMode; label: string }[] = [
   { id: 'cutout', label: 'Scontornata' },
   { id: 'original', label: 'Originale' },
   { id: 'none', label: 'Nessuna' },
@@ -73,7 +72,7 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
   const [cameraError, setCameraError] = useState('')
   const [preview, setPreview] = useState('')
   const [cutoutPreview, setCutoutPreview] = useState('')
-  const [photoMode, setPhotoMode] = useState<PhotoMode>('cutout')
+  const [photoMode, setPhotoMode] = useState<ScanPhotoMode>('cutout')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [scanResult, setScanResult] = useState<ScanLabelResult | null>(null)
@@ -230,32 +229,39 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
     finally { setBusy('') }
   }
 
-  const userPhoto = async (): Promise<Blob | null> => {
-    if (photoMode === 'cutout' && cutoutRef.current) return blob(cutoutRef.current, 'image/png')
-    if (photoMode === 'original' && photoRef.current) return blob(photoRef.current, 'image/png')
-    return null
+  // La foto scelta dall'utente (Scontornata/Originale/Nessuna) vince sempre:
+  // il candidato fornisce i dati, non sostituisce la foto scattata. La foto
+  // del candidato si usa solo come riserva se l'utente non ha una foto sua.
+  const resolvePhoto = async (candidate?: WineCandidate): Promise<{ photo: Blob | null; preview: string }> => {
+    const source = scanPhotoSource(photoMode, !!photoRef.current, !!candidate?.photoUrl)
+    if (source === 'user-cutout' || source === 'user-original') {
+      const canvas = source === 'user-original'
+        ? photoRef.current
+        : cutoutRef.current ?? (photoRef.current ? (cutoutRef.current = cutout(photoRef.current)) : null)
+      return {
+        photo: canvas ? await blob(canvas, 'image/png') : null,
+        preview: scanPhotoPreview(source, preview, cutoutPreview),
+      }
+    }
+    if (source === 'candidate' && candidate?.photoUrl) {
+      try {
+        const res = await fetch(`/api/bottle-photo/image?url=${encodeURIComponent(candidate.photoUrl)}`)
+        if (res.ok) {
+          const cut = cutout(await canvasFromBlob(await res.blob()))
+          return { photo: await blob(cut, 'image/png'), preview: cut.toDataURL('image/png') }
+        }
+      } catch { /* nessuna foto salvata: la scheda resta senza foto */ }
+    }
+    return { photo: null, preview: '' }
   }
 
   const chooseCandidate = async (candidate: WineCandidate) => {
     setBusy('Preparo la scheda…'); setError('')
     try {
-      let photo: Blob | null = null
-      let shown = preview
-      if (candidate.photoUrl) {
-        try {
-          const res = await fetch(`/api/bottle-photo/image?url=${encodeURIComponent(candidate.photoUrl)}`)
-          if (res.ok) {
-            const canvas = await canvasFromBlob(await res.blob())
-            const cut = cutout(canvas)
-            photo = await blob(cut, 'image/png')
-            shown = cut.toDataURL('image/png')
-          }
-        } catch { /* sotto: foto dell'utente come riserva */ }
-      }
-      if (!photo) photo = await userPhoto()
+      const { photo, preview: shown } = await resolvePhoto(candidate)
       const base = scanResult ?? blankScan(query)
       stopCamera()
-      onResult({ result: mergeCandidateIntoScan(base, candidate), photo, preview: shown || candidate.thumbnailUrl || '', catalog: candidate })
+      onResult({ result: mergeCandidateIntoScan(base, candidate), photo, preview: shown, catalog: candidate })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Non riesco a preparare la scheda.')
       setBusy('')
@@ -265,9 +271,9 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
   const addManually = async () => {
     setBusy('Preparo la scheda manuale…'); setError('')
     try {
-      const photo = await userPhoto()
+      const { photo, preview: shown } = await resolvePhoto()
       stopCamera()
-      onResult({ result: scanResult ?? blankScan(query), photo, preview, catalog: null })
+      onResult({ result: scanResult ?? blankScan(query), photo, preview: shown, catalog: null })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Non riesco a preparare la scheda.')
       setBusy('')
@@ -279,7 +285,7 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
     void startCamera()
   }
 
-  const shownPreview = photoMode === 'cutout' && cutoutPreview ? cutoutPreview : preview
+  const shownPreview = scanPhotoPreview(scanPhotoSource(photoMode, !!preview, false), preview, cutoutPreview)
   const manualCard = (
     <div className="manual-wine-card">
       <div>
@@ -352,7 +358,7 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
           <p className="hero-kicker">Aggiungi bottiglia · Passo 1 di 2</p>
           <h2>Foto pronta</h2>
           <div className={`scan-stage ${photoMode === 'cutout' ? 'is-cutout' : ''}`}>
-            <img src={shownPreview} alt="Anteprima bottiglia" />
+            <img src={shownPreview || preview} alt="Anteprima bottiglia" />
             <span className="scan-stage-badge">{photoMode === 'cutout' ? 'Scontornata' : photoMode === 'original' ? 'Originale' : 'Solo identificazione'}</span>
           </div>
           {error && <p className="banner error">{error}</p>}
@@ -383,6 +389,24 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
           {busy && <p className="banner" role="status">{busy}</p>}
           {error && <p className="banner error">{error}</p>}
           {!candidates.length && !busy && <p className="banner">Nessun candidato affidabile: modifica la ricerca oppure aggiungilo manualmente.</p>}
+
+          <div className="scan-photo-choice">
+            <div>
+              <strong>Foto da salvare</strong>
+              <p>Vale anche se scegli un candidato: la sua foto non sostituisce quella scattata da te.</p>
+            </div>
+            <div className="segmented" role="radiogroup" aria-label="Foto da salvare">
+              {PHOTO_MODES.map((mode) => (
+                <button key={mode.id} type="button" role="radio" aria-checked={photoMode === mode.id}
+                  className={photoMode === mode.id ? 'on' : ''} onClick={() => setPhotoMode(mode.id)}>
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+            {shownPreview
+              ? <img className="scan-photo-preview" src={shownPreview} alt="Foto scattata da te" />
+              : <p>Nessuna foto verrà salvata sulla scheda.</p>}
+          </div>
 
           <div className="candidate-list">
             {candidates.map((candidate, index) => (
@@ -418,21 +442,6 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
             {!candidates.length && manualCard}
           </div>
 
-          <div className="manual-photo-choice">
-            <div>
-              <strong>Foto se aggiungi manualmente</strong>
-              <p>Il candidato scelto usa invece la sua foto bottiglia, scontornata automaticamente.</p>
-            </div>
-            <div className="segmented" role="radiogroup" aria-label="Foto da salvare nell’aggiunta manuale">
-              {PHOTO_MODES.map((mode) => (
-                <button key={mode.id} type="button" role="radio" aria-checked={photoMode === mode.id}
-                  className={photoMode === mode.id ? 'on' : ''} onClick={() => setPhotoMode(mode.id)}>
-                  {mode.label}
-                </button>
-              ))}
-            </div>
-            {preview && <img className="manual-photo-preview" src={shownPreview} alt="Foto scattata da te" />}
-          </div>
         </>
       )}
     </div>
