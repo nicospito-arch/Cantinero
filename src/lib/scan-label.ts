@@ -69,6 +69,30 @@ export function parseScanLabel(input: unknown): ScanLabelResult {
   return result
 }
 
+/** Scelta foto fatta dall'utente in scansione: scontorno della sua foto, originale o nessuna. */
+export type ScanPhotoMode = 'cutout' | 'original' | 'none'
+/** Da dove viene la foto che verrà salvata sulla scheda. */
+export type ScanPhotoSource = 'user-cutout' | 'user-original' | 'candidate' | 'none'
+
+/**
+ * La foto scelta dall'utente vince sempre: scegliendo un candidato si salvano
+ * i dati del candidato, ma la foto resta quella scattata (scontornata o
+ * originale) oppure nessuna. La foto del candidato è solo una riserva per
+ * quando l'utente non ha una foto sua e non ha scelto "Nessuna".
+ */
+export function scanPhotoSource(mode: ScanPhotoMode, hasUserPhoto: boolean, hasCandidatePhoto: boolean): ScanPhotoSource {
+  if (mode === 'none') return 'none'
+  if (hasUserPhoto) return mode === 'cutout' ? 'user-cutout' : 'user-original'
+  return hasCandidatePhoto ? 'candidate' : 'none'
+}
+
+/** Anteprima della foto dell'utente coerente con quella che verrà salvata ('' se nessuna). */
+export function scanPhotoPreview(source: ScanPhotoSource, originalPreview: string, cutoutPreview: string): string {
+  if (source === 'user-cutout') return cutoutPreview || originalPreview
+  if (source === 'user-original') return originalPreview
+  return ''
+}
+
 export function wineFromScan(blank: Wine, scan: ScanLabelResult): Wine {
   return {
     ...blank,
