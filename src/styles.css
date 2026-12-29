@@ -710,3 +710,9 @@ label.uncertain { color: var(--amber); }
 .legal-brand a, .legal-footer a, .login-legal a { color: inherit; }
 .legal-footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: .9rem; }
 .login-legal { text-align: center; margin-top: 18px; }
+
+/* Invito QR cantina personale */
+.invite-qr { text-align: center; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 16px; margin: 12px 0 8px; }
+.invite-qr canvas { width: min(280px, 80vw); height: auto; border-radius: 12px; }
+.invite-actions { justify-content: center; margin-top: 10px; }
+.onboarding { margin-top: 18px; }

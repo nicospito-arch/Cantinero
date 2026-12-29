@@ -13,6 +13,8 @@ import { BulkPhotoCompleter, PhotoFinder } from './PhotoFinder'
 import { LabelScanner, type ScanDraft } from './LabelScanner'
 import { VoiceAdd } from './VoiceAdd'
 import { Pairing } from './Pairing'
+import { InviteFriendSection } from './Invite'
+import { isInviteLocation } from './lib/invite'
 import { Icon } from './Icon'
 import { InstallPrompt, UpdateBanner } from './InstallPrompt'
 import { wineFromVoice, type VoiceDraft } from './lib/voice-add'
@@ -159,6 +161,17 @@ export default function App() {
       {isDemoMode && <p className="banner">Modalità demo locale: i dati restano su questo dispositivo. Collega Supabase per sincronizzarli (vedi README).</p>}
       {error && <p className="banner error">{error}</p>}
 
+      {state.wines.length === 0 && perms.canEdit && store.activeRole === 'owner' && (
+        <div className="hero onboarding">
+          <p className="hero-kicker">Benvenuto in Cantinero</p>
+          <h3>La tua cantina personale è pronta</h3>
+          <p className="muted">È vuota e separata da quella di chi ti ha invitato. Aggiungi la prima bottiglia: scansiona l'etichetta e l'IA compila la scheda dal catalogo vini, oppure inseriscila a mano.</p>
+          <div className="row wrap">
+            <button className="primary" onClick={() => setScanning(true)}><Icon name="camera" /> Scansiona etichetta</button>
+            <button onClick={() => { setScanInfo(null); setPendingPhoto(null); setPendingCatalog(undefined); setEditing(blankWine()) }}><Icon name="plus" /> Aggiungi a mano</button>
+          </div>
+        </div>
+      )}
       <main>
         {tab === 'oggi' && <Oggi state={state} canEdit={perms.canEdit} onOpen={setSelected} onTaste={(w) => { setTasteWineId(w.id); setTab('degusta') }} onMaintenance={() => setTab('altro')} />}
         {tab === 'cantina' && <Cantina wines={state.wines} tastings={state.tastings} canEdit={perms.canEdit} onOpen={setSelected} onScan={() => setScanning(true)} onVoice={() => setVoicing(true)} />}
@@ -722,6 +735,7 @@ function Altro({ state, canEdit, canDelete, onOpen, onPhoto, onEditWine, onPhoto
       <CatalogImportSection canEdit={canEdit} />
       <BulkPhotoCompleter wines={state.wines} canEdit={canEdit} onSaved={onPhotoSaved} onReview={onPhoto} />
       <MaintenanceSection state={state} canEdit={canEdit} onOpen={onOpen} onPhoto={onPhoto} onEditWine={onEditWine} onSaveWine={onSaveWine} />
+      <InviteFriendSection />
       <CollaboratorsSection />
       <h2>App sul telefono</h2>
       <InstallPrompt />
@@ -858,7 +872,7 @@ function CollaboratorsSection() {
   }, [])
   useEffect(() => { if (!isDemoMode) void refresh() }, [refresh])
   if (isDemoMode) return (
-    <><h2>Collaboratori</h2>
+    <><h2>Condividi la mia cantina</h2>
     <p className="muted">In modalità demo non si possono invitare collaboratori: collega Supabase per condividere la cantina.</p></>
   )
   const act = async (fn: () => Promise<void>, ok: string) => {
@@ -879,8 +893,8 @@ function CollaboratorsSection() {
   )
   return (
     <>
-      <h2>Collaboratori</h2>
-      <p className="muted">Invita per email anche chi non ha ancora un account: al primo accesso con quella email (Google o password) la tua cantina comparirà nel suo selettore. Nessuna email parte in automatico: copia il testo invito e mandalo tu.</p>
+      <h2>Condividi la mia cantina</h2>
+      <p className="muted"><strong>Collaboratori nella tua cantina:</strong> invita per email anche chi non ha ancora un account: al primo accesso con quella email (Google o password) la tua cantina comparirà nel suo selettore. Nessuna email parte in automatico: copia il testo invito e mandalo tu.</p>
       <form className="row wrap" onSubmit={(e) => {
         e.preventDefault()
         const problem = inviteError(email, store.userEmail, collaborators, invites)
@@ -939,7 +953,12 @@ function Login({ onDone }: { onDone: () => Promise<void> }) {
   return (
     <div className="splash login">
       <h1>Cantinero</h1>
-      <p>Accedi alla tua cantina.</p>
+      {isInviteLocation(window.location.pathname, window.location.search) ? (
+        <>
+          <p><strong>Sei stato invitato su Cantinero.</strong></p>
+          <p className="muted">Registrati con Google: avrai una <strong>cantina personale vuota, separata</strong> da quella di chi ti ha invitato, con catalogo vini condiviso e sommelier IA inclusi (scansione etichette, abbinamenti, degustazioni). Non vedrai le bottiglie di nessun altro.</p>
+        </>
+      ) : <p>Accedi alla tua cantina.</p>}
       <button className="google big" disabled={busy !== null} onClick={google}>
         <span className="google-g" aria-hidden>G</span>
         {busy === 'google' ? 'Reindirizzamento a Google…' : 'Continua con Google'}
