@@ -950,6 +950,7 @@ function Login({ onDone }: { onDone: () => Promise<void> }) {
       {error && <p className="banner error">{error}</p>}
       <button className="primary big" disabled={busy !== null} onClick={() => run(() => store.signIn(email, password))}>Accedi</button>
       <button disabled={busy !== null} onClick={() => run(() => store.signUp(email, password))}>Crea account</button>
+      <p className="muted small login-legal"><a href="/privacy">Privacy</a> · <a href="/termini">Termini</a></p>
     </div>
   )
 }
