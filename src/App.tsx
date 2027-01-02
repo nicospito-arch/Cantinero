@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { eur, stats } from './lib/cellar'
 import {
   AIS_SCALES, AROMA_FAMILIES, MATURITY_META, maturityCurve, maturityPosition,
@@ -76,7 +76,8 @@ export default function App() {
   const [photoWine, setPhotoWine] = useState<Wine | null>(null)
   const [scanning, setScanning] = useState(false)
   const [voicing, setVoicing] = useState(false)
-  const [scanInfo, setScanInfo] = useState<{ result: ScanLabelResult; preview: string } | null>(null)
+  const [scanInfo, setScanInfo] = useState<{ result: ScanLabelResult; preview: string; source?: string | null; photoFromCatalog?: boolean } | null>(null)
+  const [savedNotice, setSavedNotice] = useState('')
   const [pendingPhoto, setPendingPhoto] = useState<Blob | null>(null)
   const [pendingCatalog, setPendingCatalog] = useState<WineCandidate | null | undefined>(undefined)
 
@@ -137,6 +138,7 @@ export default function App() {
     }
     setState((st) => st && ({ ...st, wines: st.wines.some((x) => x.id === w.id) ? st.wines.map((x) => x.id === w.id ? saved : x) : [...st.wines, saved] }))
     setEditing(null); setSelected(saved)
+    setSavedNotice(`✓ Salvata in cantina: ${saved.name}${saved.vintage ? ` ${saved.vintage}` : ''} ×${saved.quantity}`)
   }
   const adjust = async (w: Wine, delta: number) => saveWine({ ...w, quantity: Math.max(0, w.quantity + delta) })
 
@@ -160,6 +162,7 @@ export default function App() {
       {!isDemoMode && store.activeRole !== 'owner' && <p className="banner">Stai guardando una cantina condivisa: {ROLE_LABEL[store.activeRole]}.</p>}
       {isDemoMode && <p className="banner">Modalità demo locale: i dati restano su questo dispositivo. Collega Supabase per sincronizzarli (vedi README).</p>}
       {error && <p className="banner error">{error}</p>}
+      {savedNotice && <p className="banner saved-notice" role="status">{savedNotice}<button type="button" aria-label="Chiudi conferma" onClick={() => setSavedNotice('')}>×</button></p>}
 
       {state.wines.length === 0 && perms.canEdit && store.activeRole === 'owner' && (
         <div className="hero onboarding">
@@ -214,7 +217,7 @@ export default function App() {
         setState((st) => st && ({ ...st, wines: st.wines.map((x) => x.id === w.id ? w : x) })); setSelected(w)
       }} />}
       {scanning && <LabelScanner onClose={() => setScanning(false)} onResult={(d: ScanDraft) => {
-        setScanning(false); setScanInfo({ result: d.result, preview: d.preview }); setPendingPhoto(d.photo); setPendingCatalog(d.catalog ?? null)
+        setScanning(false); setScanInfo({ result: d.result, preview: d.preview, source: d.catalog?.source ?? null, photoFromCatalog: d.photoFromCatalog }); setPendingPhoto(d.photo); setPendingCatalog(d.catalog ?? null)
         setEditing(wineFromScan(blankWine(), d.result))
       }} />}
       {voicing && <VoiceAdd onClose={() => setVoicing(false)} onConfirm={(d: VoiceDraft) => {
@@ -417,19 +420,43 @@ function WineDetail({ wine, canEdit, canDelete, tastings, onClose, onEdit, onAdj
   )
 }
 
-function WineForm({ wine, scanInfo, onClose, onSave }: { wine: Wine; scanInfo?: { result: ScanLabelResult; preview: string } | null; onClose: () => void; onSave: (w: Wine) => Promise<void> }) {
+function WineForm({ wine, scanInfo, onClose, onSave }: { wine: Wine; scanInfo?: { result: ScanLabelResult; preview: string; source?: string | null; photoFromCatalog?: boolean } | null; onClose: () => void; onSave: (w: Wine) => Promise<void> }) {
   const [f, setF] = useState(wine)
   const set = (k: keyof Wine, v: string) => setF((prev) => ({ ...prev, [k]: v }))
   const num = (k: keyof Wine, v: string) => setF((prev) => ({ ...prev, [k]: v === '' ? null : Number(v) }))
   const unc = (k: string) => scanInfo?.result.uncertainFields.includes(k) ? 'uncertain' : undefined
   const money = (k: 'purchasePriceCents' | 'estimatedValueCents', v: string) =>
     setF((prev) => ({ ...prev, [k]: v === '' ? null : Math.round(Number(v.replace(',', '.')) * 100) }))
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (saving) return
+    setSaving(true); setSaveError('')
+    try { await onSave(f) }
+    catch (err) { setSaveError(err instanceof Error ? err.message : 'Salvataggio non riuscito: riprova.'); setSaving(false) }
+  }
   return (
-    <form className="sheet" onSubmit={async (e) => { e.preventDefault(); await onSave(f) }}>
+    <form className="sheet" onSubmit={submit}>
       <button type="button" className="close" onClick={onClose} aria-label="Chiudi">×</button>
       {scanInfo && <p className="hero-kicker">Aggiungi bottiglia · Passo 2 di 2</p>}
       <h2>{scanInfo ? 'Verifica la bottiglia' : wine.name ? 'Modifica bottiglia' : 'Nuova bottiglia'}</h2>
-      {scanInfo && <div className="scan-result">{scanInfo.preview && <img src={scanInfo.preview} alt="Foto da salvare" />}<p>Identificata con confidenza <strong>{Math.round(scanInfo.result.confidence * 100)}%</strong>. Controlla i campi evidenziati: sono incerti o illeggibili, correggili prima di salvare.</p></div>}
+      {scanInfo && (
+        <div className="scan-result oeni-confirm">
+          {scanInfo.preview
+            ? <img src={scanInfo.preview} alt={scanInfo.photoFromCatalog ? 'Foto dal catalogo' : 'Foto da salvare'} />
+            : <span className="oeni-confirm-nophoto"><Icon name="bottle" /></span>}
+          <div>
+            <strong>{f.name || 'Vino da verificare'}{f.vintage ? ` ${f.vintage}` : ''}</strong>
+            <p>{[f.producer, f.denomination || f.region].filter(Boolean).join(' · ') || 'Produttore da verificare'}</p>
+            <p className="oeni-confirm-meta">
+              {scanInfo.photoFromCatalog ? 'Foto e dati dal catalogo' : scanInfo.source ? `Dati: ${scanInfo.source}` : 'Dati letti dall’etichetta'}
+              {' · '}confidenza <strong>{Math.round(scanInfo.result.confidence * 100)}%</strong>
+            </p>
+            <p>Ultime modifiche qui sotto, poi salva. I campi evidenziati sono incerti.</p>
+          </div>
+        </div>
+      )}
       <label className={unc('name')}>Nome *<input required value={f.name} onChange={(e) => set('name', e.target.value)} /></label>
       <label className={unc('producer')}>Produttore<input value={f.producer} onChange={(e) => set('producer', e.target.value)} /></label>
       <div className="grid2">
@@ -455,7 +482,10 @@ function WineForm({ wine, scanInfo, onClose, onSave }: { wine: Wine; scanInfo?: 
       {f.drinkFrom && f.drinkTo ? <p><MaturityBadge wine={f} big /> <span className="muted">{MATURITY_META[maturityState(f)].advice}</span></p> : null}
       <label>Abbinamenti<input value={f.pairings} onChange={(e) => set('pairings', e.target.value)} /></label>
       <label>Note<textarea value={f.notes} onChange={(e) => set('notes', e.target.value)} rows={3} /></label>
-      <button className="primary big" type="submit">Salva</button>
+      {saveError && <p className="banner error" role="alert">{saveError}</p>}
+      <div className="scan-footer">
+        <button className="primary big" type="submit" disabled={saving}>{saving ? 'Salvo…' : scanInfo ? 'Salva in cantina' : 'Salva'}</button>
+      </div>
     </form>
   )
 }

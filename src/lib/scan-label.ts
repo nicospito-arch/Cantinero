@@ -75,15 +75,21 @@ export type ScanPhotoMode = 'cutout' | 'original' | 'none'
 export type ScanPhotoSource = 'user-cutout' | 'user-original' | 'candidate' | 'none'
 
 /**
- * La foto scelta dall'utente vince sempre: scegliendo un candidato si salvano
- * i dati del candidato, ma la foto resta quella scattata (scontornata o
- * originale) oppure nessuna. La foto del candidato è solo una riserva per
- * quando l'utente non ha una foto sua e non ha scelto "Nessuna".
+ * Match selezionato dall'utente: si usano direttamente immagine e dati
+ * recuperati dal catalogo/DB. La foto dell'utente (scontornata/originale)
+ * è il fallback quando il match non ha foto o il download fallisce;
+ * "Nessuna" resta rispettata solo per l'aggiunta manuale.
  */
+export function matchPhotoChain(mode: ScanPhotoMode, hasUserPhoto: boolean, hasCandidatePhoto: boolean): ScanPhotoSource[] {
+  const chain: ScanPhotoSource[] = []
+  if (hasCandidatePhoto) chain.push('candidate')
+  if (hasUserPhoto && mode !== 'none') chain.push(mode === 'cutout' ? 'user-cutout' : 'user-original')
+  if (!chain.length) chain.push('none')
+  return chain
+}
+
 export function scanPhotoSource(mode: ScanPhotoMode, hasUserPhoto: boolean, hasCandidatePhoto: boolean): ScanPhotoSource {
-  if (mode === 'none') return 'none'
-  if (hasUserPhoto) return mode === 'cutout' ? 'user-cutout' : 'user-original'
-  return hasCandidatePhoto ? 'candidate' : 'none'
+  return matchPhotoChain(mode, hasUserPhoto, hasCandidatePhoto)[0]
 }
 
 /** Anteprima della foto dell'utente coerente con quella che verrà salvata ('' se nessuna). */

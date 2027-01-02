@@ -22,20 +22,16 @@ describe('parseScanLabel', () => {
   })
 })
 
-describe('foto scansione: la scelta dell’utente vince sul candidato', () => {
-  it('Scontornata: usa lo scontorno della foto scattata, non la foto del candidato', () => {
-    expect(scanPhotoSource('cutout', true, true)).toBe('user-cutout')
+describe('foto scansione: match selezionato usa foto catalogo, fallback utente', () => {
+  it('con foto del match usa direttamente quella dal DB', () => {
+    expect(scanPhotoSource('cutout', true, true)).toBe('candidate')
+    expect(scanPhotoSource('original', true, true)).toBe('candidate')
+    expect(scanPhotoSource('none', true, true)).toBe('candidate')
   })
-  it('Originale: usa la foto scattata intera, non la foto del candidato', () => {
-    expect(scanPhotoSource('original', true, true)).toBe('user-original')
-  })
-  it('Nessuna: nessuna foto salvata, anche se il candidato ne ha una', () => {
-    expect(scanPhotoSource('none', true, true)).toBe('none')
-    expect(scanPhotoSource('none', false, true)).toBe('none')
-  })
-  it('senza foto dell’utente la foto del candidato resta solo una riserva', () => {
-    expect(scanPhotoSource('cutout', false, true)).toBe('candidate')
-    expect(scanPhotoSource('original', false, true)).toBe('candidate')
+  it('match senza foto: fallback alla foto utente scelta', () => {
+    expect(scanPhotoSource('cutout', true, false)).toBe('user-cutout')
+    expect(scanPhotoSource('original', true, false)).toBe('user-original')
+    expect(scanPhotoSource('none', true, false)).toBe('none')
     expect(scanPhotoSource('cutout', false, false)).toBe('none')
   })
   it('anteprima coerente con la foto che verrà salvata', () => {
