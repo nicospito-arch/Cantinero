@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { contentBounds, hasTransparentBorder, removeBackgroundPixels } from './lib/photo-core'
-import { scanPhotoPreview, scanPhotoSource, type ScanLabelResult, type ScanPhotoMode } from './lib/scan-label'
+import { matchPhotoChain, scanPhotoPreview, scanPhotoSource, type ScanLabelResult, type ScanPhotoMode } from './lib/scan-label'
 import { exactCandidate, mergeCandidateIntoScan, type WineCandidate } from './lib/wine-candidates'
 import { mergeCatalogAndWebCandidates } from './lib/wine-catalog'
 import { store } from './lib/store'
 
-export interface ScanDraft { result: ScanLabelResult; photo: Blob | null; preview: string; catalog?: WineCandidate | null }
+export interface ScanDraft { result: ScanLabelResult; photo: Blob | null; preview: string; catalog?: WineCandidate | null; photoFromCatalog?: boolean }
 
 type Phase = 'camera' | 'identifying' | 'candidates' | 'review'
 
@@ -229,39 +229,42 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
     finally { setBusy('') }
   }
 
-  // La foto scelta dall'utente (Scontornata/Originale/Nessuna) vince sempre:
-  // il candidato fornisce i dati, non sostituisce la foto scattata. La foto
-  // del candidato si usa solo come riserva se l'utente non ha una foto sua.
-  const resolvePhoto = async (candidate?: WineCandidate): Promise<{ photo: Blob | null; preview: string }> => {
-    const source = scanPhotoSource(photoMode, !!photoRef.current, !!candidate?.photoUrl)
-    if (source === 'user-cutout' || source === 'user-original') {
-      const canvas = source === 'user-original'
-        ? photoRef.current
-        : cutoutRef.current ?? (photoRef.current ? (cutoutRef.current = cutout(photoRef.current)) : null)
-      return {
-        photo: canvas ? await blob(canvas, 'image/png') : null,
-        preview: scanPhotoPreview(source, preview, cutoutPreview),
+  // Match selezionato: foto e dati arrivano direttamente dal catalogo/DB.
+  // Se il match non ha foto (o il download fallisce) si ripiega sulla foto
+  // dell'utente scontornata/originale secondo la scelta qui sotto.
+  const resolvePhoto = async (candidate?: WineCandidate): Promise<{ photo: Blob | null; preview: string; fromCatalog: boolean }> => {
+    for (const source of matchPhotoChain(photoMode, !!photoRef.current, !!candidate?.photoUrl)) {
+      if (source === 'candidate' && candidate?.photoUrl) {
+        try {
+          const res = await fetch(`/api/bottle-photo/image?url=${encodeURIComponent(candidate.photoUrl)}`)
+          if (res.ok) {
+            const cut = cutout(await canvasFromBlob(await res.blob()))
+            return { photo: await blob(cut, 'image/png'), preview: cut.toDataURL('image/png'), fromCatalog: true }
+          }
+        } catch { /* fallback alla foto dell'utente */ }
+        continue
+      }
+      if (source === 'user-cutout' || source === 'user-original') {
+        const canvas = source === 'user-original'
+          ? photoRef.current
+          : cutoutRef.current ?? (photoRef.current ? (cutoutRef.current = cutout(photoRef.current)) : null)
+        if (canvas) return {
+          photo: await blob(canvas, 'image/png'),
+          preview: scanPhotoPreview(source, preview, cutoutPreview),
+          fromCatalog: false,
+        }
       }
     }
-    if (source === 'candidate' && candidate?.photoUrl) {
-      try {
-        const res = await fetch(`/api/bottle-photo/image?url=${encodeURIComponent(candidate.photoUrl)}`)
-        if (res.ok) {
-          const cut = cutout(await canvasFromBlob(await res.blob()))
-          return { photo: await blob(cut, 'image/png'), preview: cut.toDataURL('image/png') }
-        }
-      } catch { /* nessuna foto salvata: la scheda resta senza foto */ }
-    }
-    return { photo: null, preview: '' }
+    return { photo: null, preview: '', fromCatalog: false }
   }
 
   const chooseCandidate = async (candidate: WineCandidate) => {
     setBusy('Preparo la scheda…'); setError('')
     try {
-      const { photo, preview: shown } = await resolvePhoto(candidate)
+      const { photo, preview: shown, fromCatalog } = await resolvePhoto(candidate)
       const base = scanResult ?? blankScan(query)
       stopCamera()
-      onResult({ result: mergeCandidateIntoScan(base, candidate), photo, preview: shown, catalog: candidate })
+      onResult({ result: mergeCandidateIntoScan(base, candidate), photo, preview: shown, catalog: candidate, photoFromCatalog: fromCatalog })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Non riesco a preparare la scheda.')
       setBusy('')
@@ -281,7 +284,9 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
   }
 
   const retake = () => {
-    setPhase('camera'); setError(''); setCandidates([]); setScanResult(null)
+    setPhase('camera'); setError(''); setBusy(''); setCandidates([]); setScanResult(null)
+    setQuery(''); setPreview(''); setCutoutPreview(''); setPhotoMode('cutout')
+    canvasRef.current = null; photoRef.current = null; cutoutRef.current = null
     void startCamera()
   }
 
@@ -392,8 +397,8 @@ export function LabelScanner({ onClose, onResult }: { onClose: () => void; onRes
 
           <div className="scan-photo-choice">
             <div>
-              <strong>Foto da salvare</strong>
-              <p>Vale anche se scegli un candidato: la sua foto non sostituisce quella scattata da te.</p>
+              <strong>Foto e dati dal catalogo</strong>
+              <p>Se scegli un match usiamo direttamente la sua immagine e le informazioni recuperate: potrai correggerle prima di salvare. La tua foto serve solo se il match non ne ha una:</p>
             </div>
             <div className="segmented" role="radiogroup" aria-label="Foto da salvare">
               {PHOTO_MODES.map((mode) => (

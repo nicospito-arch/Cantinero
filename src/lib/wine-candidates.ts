@@ -1,5 +1,6 @@
 import type { PhotoCandidate } from './photo-core'
 import type { ScanLabelResult } from './scan-label'
+import type { WineType } from './types'
 
 export interface WineCandidate {
   id: string
@@ -10,6 +11,10 @@ export interface WineCandidate {
   denomination: string | null
   region: string | null
   formatMl: number | null
+  /** Metadati recuperati dal catalogo DB (assenti nei candidati web/etichetta). */
+  type?: WineType | null
+  grapes?: string | null
+  alcohol?: number | null
   confidence: number
   photoUrl: string | null
   thumbnailUrl: string | null
@@ -157,15 +162,21 @@ export function mergeCandidateIntoScan(scan: ScanLabelResult, candidate: WineCan
     vintage: candidate.vintage ?? scan.vintage,
     denomination: candidate.denomination ?? scan.denomination,
     region: candidate.region ?? scan.region,
+    type: candidate.type ?? scan.type,
+    grapes: candidate.grapes ?? scan.grapes,
+    alcohol: candidate.alcohol ?? scan.alcohol,
     formatMl: candidate.formatMl ?? scan.formatMl,
     confidence: candidate.confidence,
-    notes: candidate.reason,
+    notes: candidate.reason ?? scan.notes,
     uncertainFields: scan.uncertainFields.filter((field) => {
       if (field === 'name') return !candidate.name
       if (field === 'producer') return !candidate.producer
       if (field === 'vintage') return !candidate.vintage
       if (field === 'denomination') return !candidate.denomination
       if (field === 'region') return !candidate.region
+      if (field === 'type') return !candidate.type
+      if (field === 'grapes') return !candidate.grapes
+      if (field === 'alcohol') return candidate.alcohol == null
       if (field === 'formatMl') return !candidate.formatMl
       return true
     }),
